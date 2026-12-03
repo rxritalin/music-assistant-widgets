@@ -78,7 +78,150 @@
       direction: rtl;
     }
     .speaker-vol-row,
-    .speaker-vol-slider,
+    .speaker-vol-slider {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .speaker-vol-slider .native-slider-input {
+      pointer-events: none;
+      touch-action: none;
+    }
+    .browser-list,
+    #milkdrop-preset-list {
+      touch-action: none;
+      overscroll-behavior: contain;
+    }
+    .speaker-actions {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: calc(var(--layout-unit) * 2.1);
+      flex-shrink: 0;
+    }
+    .speaker-group-pill {
+      height: calc(var(--layout-unit) * 4.2);
+      padding: 0 calc(var(--layout-unit) * 2.1);
+      box-sizing: border-box;
+      white-space: nowrap;
+      justify-content: center;
+    }
+    .speaker-power-mini {
+      flex-shrink: 0;
+    }
+
+    /* 3-Stage MilkDrop Focus Mode: normal -> mini (30% top-left + flex reflow) -> fullscreen */
+    .hamburger-btn {
+      width: calc(var(--layout-unit) * 8.0);
+      height: calc(var(--layout-unit) * 8.0);
+      border-radius: calc(var(--layout-unit) * 1.6);
+    }
+    .hamburger-btn svg {
+      width: calc(var(--layout-unit) * 5.2);
+      height: calc(var(--layout-unit) * 5.2);
+    }
+    .ambient-art-layer {
+      transition:
+        opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+        filter 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .media-card-column {
+      align-items: flex-start;
+      justify-content: flex-start;
+    }
+    .flip-scene {
+      transform-origin: top left;
+      transition:
+        width 0.44s cubic-bezier(0.08, 0.96, 0.18, 1),
+        height 0.44s cubic-bezier(0.08, 0.96, 0.18, 1),
+        transform 0.44s cubic-bezier(0.08, 0.96, 0.18, 1),
+        opacity 0.3s ease;
+      will-change: width, height, transform, opacity;
+    }
+    .flip-face-front {
+      touch-action: none;
+    }
+    .player-details-column,
+    .speaker-pill-bar,
+    .track-title,
+    .track-artist,
+    .track-album,
+    .player-bottom-controls,
+    .track-quick-actions {
+      transition: opacity 0.34s ease;
+    }
+    .widget-root.milkdrop-focus-mini .flip-scene {
+      width: calc(var(--card-size) * 0.3);
+      height: calc(var(--card-size) * 0.3);
+      transition:
+        width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        height 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.28s ease;
+    }
+    .widget-root.milkdrop-focus-mini .player-details-column,
+    .widget-root.milkdrop-focus-mini .speaker-pill-bar {
+      opacity: 0.35;
+    }
+    .widget-root.milkdrop-focus-full .flip-scene {
+      width: calc(var(--card-size) * 0.3);
+      height: calc(var(--card-size) * 0.3);
+      transform: scale(0.5);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.28s cubic-bezier(0.4, 0, 1, 1), opacity 0.24s ease;
+    }
+    .widget-root.milkdrop-focus-full .speaker-pill-bar,
+    .widget-root.milkdrop-focus-full .left-nav-drawer,
+    .widget-root.milkdrop-focus-full .track-title,
+    .widget-root.milkdrop-focus-full .track-artist,
+    .widget-root.milkdrop-focus-full .track-album,
+    .widget-root.milkdrop-focus-full .player-bottom-controls {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.26s ease;
+    }
+    .widget-root.milkdrop-focus-full .player-details-column {
+      opacity: 1;
+      pointer-events: none;
+    }
+    .widget-root.milkdrop-focus-full .track-quick-actions {
+      position: fixed;
+      top: var(--space-md);
+      left: calc(var(--space-md) + var(--layout-unit) * 10.0);
+      margin-top: 0;
+      z-index: 30;
+      opacity: 0.35;
+      pointer-events: auto;
+    }
+    .widget-root.milkdrop-focus-full .lyrics-stage {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      right: auto;
+      bottom: auto;
+      width: 84vw;
+      max-width: 1500px;
+      transform: translate(-50%, calc(-50% + 28px));
+      opacity: 0;
+      pointer-events: none;
+      z-index: 20;
+    }
+    .widget-root.milkdrop-focus-full .lyrics-stage.is-open {
+      transform: translate(-50%, -50%);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .widget-root.milkdrop-focus-full:has(#milkdrop-layer:not(.is-active)) .ambient-art-layer {
+      filter: blur(5px) saturate(1.2);
+    }
+    .widget-root.milkdrop-focus-mini .hamburger-btn,
+    .widget-root.milkdrop-focus-full .hamburger-btn {
+      opacity: 1 !important;
+      pointer-events: auto !important;
+    }
     .progress-track-Hitbox,
     .volume-popup-pill,
     .volume-vertical-track {
@@ -1944,7 +2087,11 @@
       const synthFrameL = new Uint8Array(N_SAMPLES);
       const synthFrameR = new Uint8Array(N_SAMPLES);
       const scaledFrame = new Uint8Array(N_SAMPLES);
-      const localSendspinWave = new Uint8Array(N_SAMPLES);
+      const localSendspinWave = new Uint8Array(N_SAMPLES).fill(ZERO_LEVEL);
+      const localSendspinWaveL = new Uint8Array(N_SAMPLES).fill(ZERO_LEVEL);
+      const localSendspinWaveR = new Uint8Array(N_SAMPLES).fill(ZERO_LEVEL);
+      const scaledFrameL = new Uint8Array(N_SAMPLES).fill(ZERO_LEVEL);
+      const scaledFrameR = new Uint8Array(N_SAMPLES).fill(ZERO_LEVEL);
 
       // Music Assistant /milkdrop_visualizer WebSocket Relay State
       let relayWs = null;
@@ -2439,12 +2586,13 @@
           : rampFrom + (1 - rampFrom) * Math.pow(t, 2);
       }
 
-      function scaleWave(src, gain) {
+      function scaleWave(src, gain, dst) {
         if (gain >= 0.999) return src;
+        const out = dst || scaledFrame;
         for (let i = 0; i < N_SAMPLES; i++) {
-          scaledFrame[i] = ZERO_LEVEL + Math.round((src[i] - ZERO_LEVEL) * gain);
+          out[i] = ZERO_LEVEL + Math.round((src[i] - ZERO_LEVEL) * gain);
         }
-        return scaledFrame;
+        return out;
       }
 
       function pickPresetName(forceRandom) {
@@ -2572,17 +2720,18 @@
         }
 
         let audioLevels;
-        const hasLiveRelay = (now - lastRelayFrameAt <= 360) && relayFrames.length > 0;
-        if (hasLiveRelay) {
-          const relayWave = pickRelayFrame() || SILENCE_FRAME;
-          const scaled = scaleWave(relayWave, gain);
+        const hasLocalSendspin = typeof sendspinController !== 'undefined' &&
+          sendspinController.sampleLiveWaveform(localSendspinWave, localSendspinWaveL, localSendspinWaveR);
+        const hasLiveRelay = !hasLocalSendspin && (now - lastRelayFrameAt <= 360) && relayFrames.length > 0;
+        if (hasLocalSendspin) {
           audioLevels = {
-            timeByteArray: scaled,
-            timeByteArrayL: scaled,
-            timeByteArrayR: scaled
+            timeByteArray: scaleWave(localSendspinWave, gain, scaledFrame),
+            timeByteArrayL: scaleWave(localSendspinWaveL, gain, scaledFrameL),
+            timeByteArrayR: scaleWave(localSendspinWaveR, gain, scaledFrameR)
           };
-        } else if (typeof sendspinController !== 'undefined' && sendspinController.sampleLiveWaveform(localSendspinWave)) {
-          const scaled = scaleWave(localSendspinWave, gain);
+        } else if (hasLiveRelay) {
+          const relayWave = pickRelayFrame() || SILENCE_FRAME;
+          const scaled = scaleWave(relayWave, gain, scaledFrame);
           audioLevels = {
             timeByteArray: scaled,
             timeByteArrayL: scaled,
@@ -2975,10 +3124,13 @@
       let peerState = { id: '', priority: 0, active: false, ts: 0 };
       let hasUserInteracted = false;
 
-      // Web Audio AnalyserNode tapped from Sendspin's AudioScheduler for MilkDrop
+      // True stereo 1024-sample Web Audio AnalyserNodes tapped from Sendspin's AudioScheduler
       let analyserNode = null;
+      let analyserNodeL = null;
+      let analyserNodeR = null;
+      let analyserDelay = null;
+      let analyserGain = null;
       let tappedGainNode = null;
-      const analyserBuffer = new Uint8Array(128);
 
       function loadPrefs() {
         try {
@@ -3092,13 +3244,26 @@
         if (p.type === 'protocol') return false;
         if (p._isThisDevice) return true;
         const cid = getClientId();
-        if (!cid) return false;
-        if (p.player_id === cid) return true;
-        if (Array.isArray(p.output_protocols)) {
-          for (let i = 0; i < p.output_protocols.length; i++) {
-            const op = p.output_protocols[i];
-            if (op && op.output_protocol_id === cid) return true;
+        if (cid) {
+          if (p.player_id === cid) return true;
+          if (Array.isArray(p.output_protocols)) {
+            for (let i = 0; i < p.output_protocols.length; i++) {
+              const op = p.output_protocols[i];
+              if (op && op.output_protocol_id === cid) return true;
+            }
           }
+        }
+        // MA 2.11+ assigns hashed pl... IDs with output_protocols=["native"] for Sendspin players;
+        // match by provider + widget model + configured player name.
+        const isWidgetModel = Boolean(
+          p.device_info &&
+          typeof p.device_info.model === 'string' &&
+          p.device_info.model.toLowerCase().includes('xeneon edge widget')
+        );
+        if (isWidgetModel && String(p.provider || '').toLowerCase().includes('sendspin')) {
+          const myName = getPlayerName().toLowerCase();
+          const pName = String(p.display_name || p.name || '').trim().toLowerCase();
+          if (myName && pName === myName) return true;
         }
         return false;
       }
@@ -3107,16 +3272,7 @@
         if (!p || typeof p !== 'object') return false;
         if (p._isOptimisticLocal) return false;
         if (p.type === 'protocol') return true;
-        if (matchesPlayer(p)) return false;
-        const isWidgetModel = Boolean(
-          p.device_info &&
-          typeof p.device_info.model === 'string' &&
-          p.device_info.model.toLowerCase().includes('xeneon edge widget')
-        );
-        if (!isWidgetModel) return false;
-        const myName = getPlayerName().toLowerCase();
-        const pName = String(p.display_name || p.name || '').trim().toLowerCase();
-        return p.available === false || pName === myName;
+        return false;
       }
 
       function removeStalePlayerFromServer(p) {
@@ -3454,33 +3610,67 @@
         const ctx = player.scheduler.audioContext;
         const gain = player.scheduler.gainNode;
         if (!ctx || !gain) return;
-        if (analyserNode && tappedGainNode === gain) return;
+        if (analyserNode && tappedGainNode === gain) {
+          // Keep output-latency delay and volume normalization updated live
+          if (analyserDelay) {
+            const outLat = (ctx.baseLatency || 0) + (ctx.outputLatency || 0.055);
+            analyserDelay.delayTime.value = Math.max(0, Math.min(0.25, outLat));
+          }
+          if (analyserGain) {
+            const curVol = Number(gain.gain && gain.gain.value);
+            analyserGain.gain.value = (Number.isFinite(curVol) && curVol > 0.02)
+              ? Math.min(6.0, 1.0 / curVol)
+              : 1.0;
+          }
+          return;
+        }
         try {
+          analyserDelay = ctx.createDelay(0.5);
+          const outLat = (ctx.baseLatency || 0) + (ctx.outputLatency || 0.055);
+          analyserDelay.delayTime.value = Math.max(0, Math.min(0.25, outLat));
+
+          analyserGain = ctx.createGain();
+          const curVol = Number(gain.gain && gain.gain.value);
+          analyserGain.gain.value = (Number.isFinite(curVol) && curVol > 0.02)
+            ? Math.min(6.0, 1.0 / curVol)
+            : 1.0;
+
           analyserNode = ctx.createAnalyser();
-          analyserNode.fftSize = 256;
-          analyserNode.smoothingTimeConstant = 0.65;
-          gain.connect(analyserNode);
+          analyserNode.fftSize = 1024;
+          analyserNode.smoothingTimeConstant = 0.0;
+
+          analyserNodeL = ctx.createAnalyser();
+          analyserNodeL.fftSize = 1024;
+          analyserNodeL.smoothingTimeConstant = 0.0;
+
+          analyserNodeR = ctx.createAnalyser();
+          analyserNodeR.fftSize = 1024;
+          analyserNodeR.smoothingTimeConstant = 0.0;
+
+          const splitter = ctx.createChannelSplitter(2);
+          gain.connect(analyserDelay);
+          analyserDelay.connect(analyserGain);
+          analyserGain.connect(analyserNode);
+          analyserGain.connect(splitter);
+          splitter.connect(analyserNodeL, 0);
+          splitter.connect(analyserNodeR, 1);
+
           tappedGainNode = gain;
         } catch (e) {}
       }
 
-      function sampleLiveWaveform(targetArray) {
+      function sampleLiveWaveform(targetM, targetL, targetR) {
         const activeP = state.selectedPlayerId ? state.players[state.selectedPlayerId] : null;
         if (!activeP || !matchesPlayer(activeP) || !player || !player.isPlaying) {
           return false;
         }
         attachAnalyserIfNeeded();
-        if (!analyserNode || !targetArray) return false;
+        if (!analyserNode || !targetM) return false;
         try {
-          analyserNode.getByteTimeDomainData(analyserBuffer);
-          let nonZeroDelta = false;
-          const len = Math.min(targetArray.length, analyserBuffer.length);
-          for (let i = 0; i < len; i++) {
-            const v = analyserBuffer[i];
-            targetArray[i] = v;
-            if (Math.abs(v - 128) > 1) nonZeroDelta = true;
-          }
-          return nonZeroDelta;
+          analyserNode.getByteTimeDomainData(targetM);
+          if (targetL && analyserNodeL) analyserNodeL.getByteTimeDomainData(targetL);
+          if (targetR && analyserNodeR) analyserNodeR.getByteTimeDomainData(targetR);
+          return true;
         } catch (e) {
           return false;
         }
@@ -4678,20 +4868,25 @@
           renderAll();
           refreshSpeakerModalIfOpen();
         } else if ((eventType === 'queue_added' || eventType === 'queue_updated') && data && data.queue_id) {
-          if ((isDraggingSeek || (Date.now() - lastSeekDragTime < 1200)) && data.queue_id === state.selectedPlayerId && state.queues[data.queue_id]) {
+          const activeQ = getActiveQueue();
+          const isTargetQ = data.queue_id === state.selectedPlayerId || (activeQ && data.queue_id === activeQ.queue_id);
+          if (isDraggingSeek && isTargetQ && state.queues[data.queue_id]) {
             data.elapsed_time = state.queues[data.queue_id].elapsed_time;
+            data.elapsed_time_last_updated = state.queues[data.queue_id].elapsed_time_last_updated;
           }
           state.queues[data.queue_id] = data;
-          if (data.queue_id === state.selectedPlayerId) {
+          if (isTargetQ) {
             renderPlayerState();
           }
-        } else if (eventType === 'queue_time_updated' && objectId === state.selectedPlayerId) {
-          if (isDraggingSeek || (Date.now() - lastSeekDragTime < 1200)) return;
+        } else if (eventType === 'queue_time_updated' && objectId) {
+          const activeQ = getActiveQueue();
+          const isTargetQ = objectId === state.selectedPlayerId || (activeQ && objectId === activeQ.queue_id);
+          if (isDraggingSeek && isTargetQ) return;
           const q = state.queues[objectId];
           if (q && typeof data === 'number') {
             q.elapsed_time = data;
             q.elapsed_time_last_updated = Date.now() / 1000;
-            renderProgressOnly();
+            if (isTargetQ) renderProgressOnly();
           }
         } else if (eventType === 'favorite_updated' || eventType === 'media_item_updated') {
           const itemUri = (typeof objectId === 'string' && objectId) || (data && data.uri) || '';
@@ -6186,46 +6381,112 @@
       // 2. Non-cancelling Touch / Pointer / Mouse tracking on container + window
       // IMPORTANT: Do NOT call evt.preventDefault() on pointerdown/touchstart so native <input type="range">
       // C++ dragging and mouse compatibility events remain active on Xeneon Edge.
-      containerEl.addEventListener('touchstart', (evt) => {
-        evt.stopPropagation();
-        const pt = extractCoords(evt);
-        if (pt) beginScrub(computeRatioFromCoords(pt.x, pt.y));
-      }, { passive: true });
+      if (config.allowVerticalScroll) {
+        // Directional intent lock for horizontal sliders inside vertically scrollable lists:
+        // vertical drags scroll the list without touching volume; horizontal drags (>10px) scrub volume;
+        // clean taps (<8px) set volume on release.
+        let pending = false;
+        let activePointerId = null;
+        let startX = 0;
+        let startY = 0;
+        let movedMax = 0;
 
-      containerEl.addEventListener('pointerdown', (evt) => {
-        evt.stopPropagation();
-        const pt = extractCoords(evt);
-        if (pt) beginScrub(computeRatioFromCoords(pt.x, pt.y));
-      });
+        containerEl.addEventListener('pointerdown', (evt) => {
+          if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
+          pending = true;
+          activePointerId = evt.pointerId;
+          startX = evt.clientX;
+          startY = evt.clientY;
+          movedMax = 0;
+        });
 
-      window.addEventListener('touchmove', (evt) => {
-        if (!isScrubbing) return;
-        const pt = extractCoords(evt);
-        if (pt) moveScrub(computeRatioFromCoords(pt.x, pt.y));
-      }, { passive: true });
+        window.addEventListener('pointermove', (evt) => {
+          if (activePointerId !== null && evt.pointerId !== activePointerId) return;
+          if (isScrubbing) {
+            moveScrub(computeRatioFromCoords(evt.clientX, evt.clientY));
+            return;
+          }
+          if (!pending) return;
+          const dx = evt.clientX - startX;
+          const dy = evt.clientY - startY;
+          const dist = Math.hypot(dx, dy);
+          if (dist > movedMax) movedMax = dist;
+          if (Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(dx)) {
+            // User is scrolling vertically — abort slider touch completely
+            pending = false;
+            activePointerId = null;
+            return;
+          }
+          if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
+            // User is dragging horizontally — lock into volume scrubbing
+            pending = false;
+            beginScrub(computeRatioFromCoords(evt.clientX, evt.clientY));
+          }
+        });
 
-      window.addEventListener('pointermove', (evt) => {
-        if (!isScrubbing) return;
-        const pt = extractCoords(evt);
-        if (pt) moveScrub(computeRatioFromCoords(pt.x, pt.y));
-      });
+        const finishPendingOrScrub = (evt) => {
+          if (activePointerId !== null && evt.pointerId !== undefined && evt.pointerId !== activePointerId) return;
+          if (isScrubbing) {
+            latestRatio = computeRatioFromCoords(evt.clientX, evt.clientY);
+            finishScrub(true);
+          } else if (pending && movedMax < 8) {
+            // Deliberate tap on the volume bar
+            const ratio = computeRatioFromCoords(evt.clientX, evt.clientY);
+            beginScrub(ratio);
+            finishScrub(true);
+          }
+          pending = false;
+          activePointerId = null;
+        };
 
-      window.addEventListener('mousemove', (evt) => {
-        if (!isScrubbing) return;
-        const pt = extractCoords(evt);
-        if (pt) moveScrub(computeRatioFromCoords(pt.x, pt.y));
-      });
+        window.addEventListener('pointerup', finishPendingOrScrub);
+        window.addEventListener('pointercancel', () => {
+          pending = false;
+          activePointerId = null;
+          if (isScrubbing) finishScrub(false);
+        });
+      } else {
+        containerEl.addEventListener('touchstart', (evt) => {
+          evt.stopPropagation();
+          const pt = extractCoords(evt);
+          if (pt) beginScrub(computeRatioFromCoords(pt.x, pt.y));
+        }, { passive: true });
 
-      const onGlobalUp = (evt) => {
-        if (!isScrubbing) return;
-        const pt = extractCoords(evt);
-        if (pt) latestRatio = computeRatioFromCoords(pt.x, pt.y);
-        finishScrub(true);
-      };
+        containerEl.addEventListener('pointerdown', (evt) => {
+          evt.stopPropagation();
+          const pt = extractCoords(evt);
+          if (pt) beginScrub(computeRatioFromCoords(pt.x, pt.y));
+        });
 
-      window.addEventListener('touchend', onGlobalUp, { passive: true });
-      window.addEventListener('pointerup', onGlobalUp);
-      window.addEventListener('mouseup', onGlobalUp);
+        window.addEventListener('touchmove', (evt) => {
+          if (!isScrubbing) return;
+          const pt = extractCoords(evt);
+          if (pt) moveScrub(computeRatioFromCoords(pt.x, pt.y));
+        }, { passive: true });
+
+        window.addEventListener('pointermove', (evt) => {
+          if (!isScrubbing) return;
+          const pt = extractCoords(evt);
+          if (pt) moveScrub(computeRatioFromCoords(pt.x, pt.y));
+        });
+
+        window.addEventListener('mousemove', (evt) => {
+          if (!isScrubbing) return;
+          const pt = extractCoords(evt);
+          if (pt) moveScrub(computeRatioFromCoords(pt.x, pt.y));
+        });
+
+        const onGlobalUp = (evt) => {
+          if (!isScrubbing) return;
+          const pt = extractCoords(evt);
+          if (pt) latestRatio = computeRatioFromCoords(pt.x, pt.y);
+          finishScrub(true);
+        };
+
+        window.addEventListener('touchend', onGlobalUp, { passive: true });
+        window.addEventListener('pointerup', onGlobalUp);
+        window.addEventListener('mouseup', onGlobalUp);
+      }
     }
 
     function createSpeakerControlCard(initialPlayer) {
@@ -6324,6 +6585,7 @@
       let throttleTimer = null;
       attachSliderScrubbing(slider, rangeInput, {
         vertical: false,
+        allowVerticalScroll: true,
         min: 0,
         max: 100,
         onStart: () => {
@@ -7082,10 +7344,20 @@
       }
 
       if (sendNetworkCommand !== false && state.connectionStatus === 'connected' && state.selectedPlayerId) {
+        const targetQid = (q && q.queue_id) ? q.queue_id : state.selectedPlayerId;
         await maClient.sendCommand('player_queues/seek', {
-          queue_id: state.selectedPlayerId,
+          queue_id: targetQid,
           position: targetSec
         }).catch(() => {});
+        // Re-sync authoritative server elapsed_time after Sendspin/player re-buffers the seek
+        setTimeout(async () => {
+          if (isDraggingSeek || state.connectionStatus !== 'connected') return;
+          const freshQ = await maClient.sendCommand('player_queues/get', { queue_id: targetQid }).catch(() => null);
+          if (freshQ && freshQ.queue_id) {
+            state.queues[freshQ.queue_id] = freshQ;
+            renderProgressOnly();
+          }
+        }, 900);
       }
     }
 
@@ -7168,10 +7440,14 @@
         });
       }
 
-      // Hamburger Button -> Toggles Slide-Out Navigation Drawer
+      // Hamburger Button -> Restores MilkDrop Focus Mode if active, otherwise toggles Slide-Out Navigation Drawer
       const hamburgerBtn = document.getElementById('hamburger-btn');
       if (hamburgerBtn) {
         hamburgerBtn.addEventListener('click', () => {
+          if (state.milkdropFocusMode && state.milkdropFocusMode !== 'normal') {
+            setMilkdropFocusMode('normal');
+            return;
+          }
           setNavOpen(!state.isNavOpen);
         });
       }
@@ -7869,10 +8145,287 @@
           renderProgressOnly();
         }
       }
-    }, 1000);
+    }, 250);
 
     loadPersistedUiState();
     bindUiEvents();
+
+    // Smooth 1:1 kinetic touch/pointer scrolling + accidental-tap guard for all vertical menus
+    // Uses touch-action: none so Chromium's native pan-y recognizer never fights or cancels pointermove.
+    (function setupKineticMenuScrolling() {
+      function attachKineticScroll(el) {
+        if (!el || el._kineticAttached) return;
+        el._kineticAttached = true;
+        let tracking = false;
+        let scrolling = false;
+        let activePointerId = null;
+        let startX = 0;
+        let startY = 0;
+        let dragOriginY = 0;
+        let dragOriginScrollTop = 0;
+        let samples = [];
+        let velocity = 0;
+        let rafId = 0;
+        let suppressClickUntil = 0;
+
+        const stopMomentum = () => {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        };
+
+        const runMomentum = () => {
+          if (Math.abs(velocity) < 0.05) {
+            rafId = 0;
+            return;
+          }
+          el.scrollTop -= velocity * 16;
+          velocity *= 0.945;
+          rafId = requestAnimationFrame(runMomentum);
+        };
+
+        el.addEventListener('pointerdown', (evt) => {
+          if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
+          if (evt.target && evt.target.closest('input:not(.native-slider-input), textarea, select')) return;
+          stopMomentum();
+          tracking = true;
+          scrolling = false;
+          activePointerId = evt.pointerId;
+          startX = evt.clientX;
+          startY = evt.clientY;
+          dragOriginY = evt.clientY;
+          dragOriginScrollTop = el.scrollTop;
+          samples = [{ y: evt.clientY, t: performance.now() }];
+          velocity = 0;
+        }, { capture: true });
+
+        window.addEventListener('pointermove', (evt) => {
+          if (!tracking || (activePointerId !== null && evt.pointerId !== activePointerId)) return;
+          if (typeof isDraggingSpeakerVol !== 'undefined' && isDraggingSpeakerVol) {
+            tracking = false;
+            scrolling = false;
+            activePointerId = null;
+            return;
+          }
+          const dx = evt.clientX - startX;
+          const dy = evt.clientY - startY;
+          if (!scrolling) {
+            if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
+              // Horizontal gesture (e.g. speaker volume slider) — yield immediately
+              tracking = false;
+              activePointerId = null;
+              return;
+            }
+            if (Math.abs(dy) >= 5 && Math.abs(dy) >= Math.abs(dx)) {
+              scrolling = true;
+              dragOriginY = evt.clientY;
+              dragOriginScrollTop = el.scrollTop;
+              try { el.setPointerCapture(evt.pointerId); } catch (e) {}
+            } else {
+              return;
+            }
+          }
+          // 1:1 absolute finger-to-scrollTop tracking (zero drift, instant direction reversal)
+          el.scrollTop = dragOriginScrollTop - (evt.clientY - dragOriginY);
+          const now = performance.now();
+          samples.push({ y: evt.clientY, t: now });
+          // Keep only the last 120ms of samples for crisp flick velocity
+          while (samples.length > 2 && now - samples[0].t > 120) {
+            samples.shift();
+          }
+          suppressClickUntil = Date.now() + 350;
+        });
+
+        const endScroll = (evt) => {
+          if (!tracking || (activePointerId !== null && evt.pointerId !== undefined && evt.pointerId !== activePointerId)) return;
+          const wasScrolling = scrolling;
+          const pid = activePointerId;
+          tracking = false;
+          scrolling = false;
+          activePointerId = null;
+          if (wasScrolling) {
+            try { el.releasePointerCapture(pid); } catch (e) {}
+            suppressClickUntil = Date.now() + 350;
+            const now = performance.now();
+            if (typeof evt.clientY === 'number') {
+              const lastSample = samples[samples.length - 1];
+              if (!lastSample || evt.clientY !== lastSample.y) {
+                samples.push({ y: evt.clientY, t: now });
+              }
+            }
+            while (samples.length > 2 && now - samples[0].t > 120) {
+              samples.shift();
+            }
+            if (samples.length >= 2) {
+              const first = samples[0];
+              const last = samples[samples.length - 1];
+              const dt = Math.max(8, last.t - first.t);
+              if (now - last.t < 120) {
+                velocity = ((last.y - first.y) / dt) * 1.42;
+                if (Math.abs(velocity) > 0.12) {
+                  rafId = requestAnimationFrame(runMomentum);
+                }
+              }
+            }
+          }
+        };
+
+        window.addEventListener('pointerup', endScroll);
+        window.addEventListener('pointercancel', endScroll);
+
+        el.addEventListener('click', (evt) => {
+          if (Date.now() < suppressClickUntil) {
+            evt.preventDefault();
+            evt.stopPropagation();
+          }
+        }, { capture: true });
+      }
+
+      ['browser-list', 'speaker-modal-list', 'milkdrop-preset-list'].forEach((id) => {
+        attachKineticScroll(document.getElementById(id));
+      });
+    })();
+
+    // 3-Stage MilkDrop Focus Mode (normal <-> mini 30% top-left -> fullscreen)
+    let milkdropFullscreenEnteredAt = 0;
+    function setMilkdropFocusMode(mode) {
+      const next = (mode === 'mini' || mode === 'fullscreen') ? mode : 'normal';
+      state.milkdropFocusMode = next;
+      if (next === 'fullscreen') {
+        milkdropFullscreenEnteredAt = Date.now();
+      }
+      const rootEl = document.querySelector('.widget-root');
+      if (!rootEl) return;
+      rootEl.classList.toggle('milkdrop-focus-mini', next === 'mini');
+      rootEl.classList.toggle('milkdrop-focus-full', next === 'fullscreen');
+      if (next !== 'normal' && state.isNavOpen) {
+        setNavOpen(false);
+      }
+    }
+
+    (function setupCoverArtFocusGestures() {
+      const frontFace = document.querySelector('.flip-face-front');
+      if (!frontFace) return;
+
+      let activePointerId = null;
+      let startX = 0;
+      let startY = 0;
+      let swiped = false;
+      let lastTapTime = 0;
+      let lastTapX = 0;
+      let lastTapY = 0;
+
+      frontFace.addEventListener('pointerdown', (evt) => {
+        if (state.isCardFlipped) return;
+        if (state.milkdropFocusMode === 'fullscreen') return;
+        if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
+        activePointerId = evt.pointerId;
+        startX = evt.clientX;
+        startY = evt.clientY;
+        swiped = false;
+        try { frontFace.setPointerCapture(evt.pointerId); } catch (e) {}
+      });
+
+      frontFace.addEventListener('pointermove', (evt) => {
+        if (activePointerId === null || evt.pointerId !== activePointerId || swiped) return;
+        if (state.isCardFlipped) return;
+        const dx = evt.clientX - startX;
+        const dy = evt.clientY - startY;
+        const mode = state.milkdropFocusMode || 'normal';
+        const upThreshold = mode === 'mini' ? -22 : -36;
+        const downThreshold = 24;
+
+        if (Math.abs(dy) > Math.abs(dx)) {
+          if (dy <= upThreshold) {
+            swiped = true;
+            if (mode === 'normal') {
+              setMilkdropFocusMode('mini');
+            } else if (mode === 'mini') {
+              setMilkdropFocusMode('fullscreen');
+            }
+          } else if (dy >= downThreshold && mode === 'mini') {
+            swiped = true;
+            setMilkdropFocusMode('normal');
+          }
+        }
+      });
+
+      const endGesture = (evt) => {
+        if (activePointerId === null || (evt.pointerId !== undefined && evt.pointerId !== activePointerId)) return;
+        const pid = activePointerId;
+        activePointerId = null;
+        try { frontFace.releasePointerCapture(pid); } catch (e) {}
+
+        if (swiped || state.isCardFlipped) return;
+        const dx = evt.clientX - startX;
+        const dy = evt.clientY - startY;
+        if (Math.hypot(dx, dy) > 16) return;
+
+        const now = Date.now();
+        const mode = state.milkdropFocusMode || 'normal';
+        if (now - lastTapTime <= 340 && Math.hypot(evt.clientX - lastTapX, evt.clientY - lastTapY) <= 45) {
+          lastTapTime = 0;
+          if (mode === 'normal') {
+            setMilkdropFocusMode('mini');
+          } else if (mode === 'mini') {
+            setMilkdropFocusMode('normal');
+          }
+        } else {
+          lastTapTime = now;
+          lastTapX = evt.clientX;
+          lastTapY = evt.clientY;
+        }
+      };
+
+      frontFace.addEventListener('pointerup', endGesture);
+      frontFace.addEventListener('pointercancel', () => {
+        activePointerId = null;
+        swiped = false;
+      });
+
+      // Fullscreen tap zones: Left 25% = Track Back, Center 50% = Play/Pause, Right 25% = Track Next
+      let fsTapId = null;
+      let fsStartX = 0;
+      let fsStartY = 0;
+      const widgetRoot = document.querySelector('.widget-root');
+      if (widgetRoot) {
+        widgetRoot.addEventListener('pointerdown', (evt) => {
+          if (state.milkdropFocusMode !== 'fullscreen') return;
+          if (Date.now() - milkdropFullscreenEnteredAt < 300) return;
+          if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
+          if (document.querySelector('.modal-backdrop.is-open')) return;
+          if (evt.target && evt.target.closest('button, .track-quick-actions, .modal-backdrop, [data-seek-time]')) return;
+          fsTapId = evt.pointerId;
+          fsStartX = evt.clientX;
+          fsStartY = evt.clientY;
+        });
+
+        widgetRoot.addEventListener('pointerup', (evt) => {
+          if (fsTapId === null || evt.pointerId !== fsTapId) return;
+          fsTapId = null;
+          if (state.milkdropFocusMode !== 'fullscreen') return;
+          if (Date.now() - milkdropFullscreenEnteredAt < 300) return;
+          if (document.querySelector('.modal-backdrop.is-open')) return;
+          if (evt.target && evt.target.closest('button, .track-quick-actions, .modal-backdrop, [data-seek-time]')) return;
+          if (Math.hypot(evt.clientX - fsStartX, evt.clientY - fsStartY) > 16) return;
+
+          const w = window.innerWidth || 1920;
+          const ratio = evt.clientX / w;
+          if (ratio < 0.25) {
+            handlePrevTrack();
+          } else if (ratio <= 0.75) {
+            handlePlayPause();
+          } else {
+            handleNextTrack();
+          }
+        });
+
+        widgetRoot.addEventListener('pointercancel', () => {
+          fsTapId = null;
+        });
+      }
+    })();
 
     var bootAttempts = 0, BOOT_RETRY_MS = 100, BOOT_RETRY_MAX = 40;
     function bootCheck() {
