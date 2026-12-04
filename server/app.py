@@ -1204,6 +1204,21 @@ BRIDGE_JS_TEMPLATE = r"""
       /* -------------------------------------------------------------------
          5. 3-STAGE MILKDROP FOCUS MODE (mini & fullscreen) ACROSS ALL LAYOUTS
          ------------------------------------------------------------------- */
+      /* Anchor album art card's top-left corner so scaling shrinks from bottom-right up to top-left */
+      html[data-ma-layout="ultrawide"] .media-card-column,
+      html[data-ma-layout="widescreen-16-9"] .media-card-column,
+      html[data-ma-layout="widescreen-16-10"] .media-card-column,
+      html[data-ma-layout="split-tb"] .media-card-column {
+        height: var(--card-size) !important;
+        align-items: flex-start !important;
+        justify-content: flex-start !important;
+      }
+      html[data-ma-layout="portrait"] .media-card-column {
+        width: var(--card-size) !important;
+        height: var(--card-size) !important;
+        align-items: flex-start !important;
+        justify-content: flex-start !important;
+      }
       html[data-ma-layout="split-tb"] .widget-root.milkdrop-focus-mini .track-metadata-block,
       html[data-ma-layout="split-tb"] .widget-root.milkdrop-focus-mini .lyrics-stage {
         opacity: 0.35 !important;
@@ -1508,6 +1523,78 @@ BRIDGE_JS_TEMPLATE = r"""
     document.body.appendChild(drawer);
     root.appendChild(pill);
     document.body.appendChild(root);
+
+    // Fix 3rd-stage cover-art scaling: double-clicking/double-tapping the mini card advances to fullscreen
+    (function enhanceCoverArtDoubleClick() {
+      const frontFace = document.querySelector('.flip-face-front');
+      const widgetRoot = document.querySelector('.widget-root');
+      if (!frontFace || !widgetRoot) return;
+      let miniTapId = null;
+      let miniStartX = 0;
+      let miniStartY = 0;
+      let lastMiniTapTime = 0;
+      let lastMiniTapX = 0;
+      let lastMiniTapY = 0;
+
+      frontFace.addEventListener('pointerdown', function(evt) {
+        if (!widgetRoot.classList.contains('milkdrop-focus-mini')) return;
+        if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
+        miniTapId = evt.pointerId;
+        miniStartX = evt.clientX;
+        miniStartY = evt.clientY;
+      }, { capture: true });
+
+      frontFace.addEventListener('pointerup', function(evt) {
+        if (miniTapId === null || evt.pointerId !== miniTapId) return;
+        miniTapId = null;
+        if (!widgetRoot.classList.contains('milkdrop-focus-mini')) return;
+        if (Math.hypot(evt.clientX - miniStartX, evt.clientY - miniStartY) > 16) return;
+
+        const now = Date.now();
+        if (now - lastMiniTapTime <= 340 && Math.hypot(evt.clientX - lastMiniTapX, evt.clientY - lastMiniTapY) <= 45) {
+          lastMiniTapTime = 0;
+          try { frontFace.releasePointerCapture(evt.pointerId); } catch (e) {}
+          evt.stopImmediatePropagation();
+          if (typeof window.setMilkdropFocusMode === 'function') {
+            window.setMilkdropFocusMode('fullscreen');
+          }
+        } else {
+          lastMiniTapTime = now;
+          lastMiniTapX = evt.clientX;
+          lastMiniTapY = evt.clientY;
+        }
+      }, { capture: true });
+
+      frontFace.addEventListener('pointercancel', function() {
+        miniTapId = null;
+      }, { capture: true });
+
+      // Swipe down in fullscreen mode to return to normal
+      let fsSwipeId = null;
+      let fsSwipeX = 0;
+      let fsSwipeY = 0;
+      widgetRoot.addEventListener('pointerdown', function(evt) {
+        if (!widgetRoot.classList.contains('milkdrop-focus-full')) return;
+        if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
+        if (document.querySelector('.modal-backdrop.is-open')) return;
+        fsSwipeId = evt.pointerId;
+        fsSwipeX = evt.clientX;
+        fsSwipeY = evt.clientY;
+      }, { capture: true });
+
+      widgetRoot.addEventListener('pointerup', function(evt) {
+        if (fsSwipeId === null || evt.pointerId !== fsSwipeId) return;
+        fsSwipeId = null;
+        if (!widgetRoot.classList.contains('milkdrop-focus-full')) return;
+        const dx = evt.clientX - fsSwipeX;
+        const dy = evt.clientY - fsSwipeY;
+        if (dy >= 36 && Math.abs(dy) > Math.abs(dx)) {
+          if (typeof window.setMilkdropFocusMode === 'function') {
+            window.setMilkdropFocusMode('normal');
+          }
+        }
+      }, { capture: true });
+    })();
 
     let deferredInstallPrompt = null;
     const installBtn = drawer.querySelector('#ma-plat-install-pwa');
