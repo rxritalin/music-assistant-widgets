@@ -1537,10 +1537,28 @@ BRIDGE_JS_TEMPLATE = r"""
       let startX = 0;
       let startY = 0;
       let swiped = false;
+      let hFlipping = false;
+      let hFlipDeg = 0;
+      let hFlipReachedEdge = false;
+      let hFlipCardRect = null;
+      let hFlipLoaded = false;
       let lastTapTime = 0;
       let lastTapX = 0;
       let lastTapY = 0;
       let singleTapTimer = null;
+
+      function completeLeftFlipToStandard() {
+        if (!flipCard) return;
+        flipCard.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)';
+        flipCard.style.transform = 'rotateY(-180deg)';
+        setTimeout(function() {
+          flipCard.style.transition = 'none';
+          flipCard.style.transform = '';
+          if (typeof window.setCardFlipped === 'function') window.setCardFlipped(true);
+          void flipCard.offsetWidth;
+          flipCard.style.transition = '';
+        }, 290);
+      }
 
       frontFace.addEventListener('pointerdown', function(evt) {
         if (flipCard && flipCard.classList.contains('is-flipped')) return;
@@ -1552,14 +1570,24 @@ BRIDGE_JS_TEMPLATE = r"""
         startX = evt.clientX;
         startY = evt.clientY;
         swiped = false;
+        hFlipping = false;
+        hFlipDeg = 0;
+        hFlipReachedEdge = false;
+        hFlipCardRect = frontFace.getBoundingClientRect();
+        hFlipLoaded = false;
         try { frontFace.setPointerCapture(evt.pointerId); } catch (e) {}
       }, { capture: true });
 
       frontFace.addEventListener('pointermove', function(evt) {
         evt.stopImmediatePropagation();
-        if (tapId === null || evt.pointerId !== tapId || swiped) return;
+        if (tapId === null || evt.pointerId !== tapId) return;
         if (evt.pointerType === 'mouse' && (evt.buttons & 1) === 0) {
+          if (hFlipping && flipCard) {
+            flipCard.style.transition = '';
+            flipCard.style.transform = '';
+          }
           tapId = null;
+          hFlipping = false;
           return;
         }
         if (flipCard && flipCard.classList.contains('is-flipped')) return;
@@ -1568,6 +1596,45 @@ BRIDGE_JS_TEMPLATE = r"""
         const dx = evt.clientX - startX;
         const dy = evt.clientY - startY;
         const isMini = widgetRoot.classList.contains('milkdrop-focus-mini');
+
+        if (hFlipping) {
+          const halfW = Math.max(60, (hFlipCardRect ? hFlipCardRect.width : 300) * 0.5);
+          const progress = Math.min(1, Math.abs(dx) / halfW);
+          if (hFlipCardRect && Math.abs(dx) >= 24 && (evt.clientX <= hFlipCardRect.left + 8 || evt.clientX >= hFlipCardRect.right - 8)) {
+            hFlipReachedEdge = true;
+          }
+          const clampedProgress = hFlipReachedEdge ? 1 : progress;
+          hFlipDeg = (dx < 0 ? -1 : 1) * 180 * clampedProgress;
+          if (flipCard) {
+            flipCard.style.transform = 'rotateY(' + hFlipDeg.toFixed(1) + 'deg)';
+          }
+          return;
+        }
+
+        if (swiped) return;
+
+        // Horizontal swipe on large card = 1:1 interactive flip to last known menu (without expanding left menu)
+        if (!isMini && Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
+          hFlipping = true;
+          swiped = true;
+          if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
+          lastTapTime = 0;
+          if (flipCard) {
+            flipCard.style.transition = 'none';
+          }
+          if (!hFlipLoaded) {
+            hFlipLoaded = true;
+            if (typeof window.loadActiveLibraryCategory === 'function') window.loadActiveLibraryCategory();
+          }
+          const halfW = Math.max(60, (hFlipCardRect ? hFlipCardRect.width : 300) * 0.5);
+          const progress = Math.min(1, Math.abs(dx) / halfW);
+          hFlipDeg = (dx < 0 ? -1 : 1) * 180 * progress;
+          if (flipCard) {
+            flipCard.style.transform = 'rotateY(' + hFlipDeg.toFixed(1) + 'deg)';
+          }
+          return;
+        }
+
         const upThreshold = isMini ? -22 : -36;
         const downThreshold = 24;
 
@@ -1595,6 +1662,27 @@ BRIDGE_JS_TEMPLATE = r"""
         if (tapId === null || evt.pointerId !== tapId) return;
         tapId = null;
         try { frontFace.releasePointerCapture(evt.pointerId); } catch (e) {}
+
+        if (hFlipping) {
+          hFlipping = false;
+          const shouldFlip = hFlipReachedEdge || Math.abs(hFlipDeg) >= 90;
+          if (flipCard) {
+            if (shouldFlip) {
+              if (hFlipDeg < 0) {
+                completeLeftFlipToStandard();
+              } else {
+                flipCard.style.transition = '';
+                flipCard.style.transform = '';
+                if (typeof window.setCardFlipped === 'function') window.setCardFlipped(true);
+              }
+            } else {
+              flipCard.style.transition = '';
+              flipCard.style.transform = '';
+            }
+          }
+          return;
+        }
+
         if (swiped) return;
         if (flipCard && flipCard.classList.contains('is-flipped')) return;
         if (widgetRoot.classList.contains('milkdrop-focus-full')) return;
@@ -1635,14 +1723,46 @@ BRIDGE_JS_TEMPLATE = r"""
 
       frontFace.addEventListener('pointercancel', function(evt) {
         evt.stopImmediatePropagation();
+        if (hFlipping && flipCard) {
+          flipCard.style.transition = '';
+          flipCard.style.transform = '';
+        }
         tapId = null;
         swiped = false;
+        hFlipping = false;
       }, { capture: true });
 
       frontFace.addEventListener('lostpointercapture', function() {
+        if (hFlipping && flipCard) {
+          flipCard.style.transition = '';
+          flipCard.style.transform = '';
+        }
         tapId = null;
         swiped = false;
+        hFlipping = false;
       }, { capture: true });
+
+      // Mouse wheel over unflipped card: wheel up = shrink (like swipe up), wheel down = grow (like swipe down)
+      let lastWheelAt = 0;
+      frontFace.addEventListener('wheel', function(evt) {
+        if (flipCard && flipCard.classList.contains('is-flipped')) return;
+        if (widgetRoot.classList.contains('milkdrop-focus-full')) return;
+        if (Math.abs(evt.deltaY) <= Math.abs(evt.deltaX) || Math.abs(evt.deltaY) < 4) return;
+        evt.preventDefault();
+        const now = Date.now();
+        if (now - lastWheelAt < 260) return;
+        lastWheelAt = now;
+        const isMini = widgetRoot.classList.contains('milkdrop-focus-mini');
+        if (evt.deltaY < 0) {
+          if (typeof window.setMilkdropFocusMode === 'function') {
+            window.setMilkdropFocusMode(isMini ? 'fullscreen' : 'mini');
+          }
+        } else if (isMini) {
+          if (typeof window.setMilkdropFocusMode === 'function') {
+            window.setMilkdropFocusMode('normal');
+          }
+        }
+      }, { passive: false });
 
       // Touch slide down in fullscreen mode = grow card one step to small (mini)
       let fsSwipeId = null;
