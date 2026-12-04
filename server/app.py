@@ -1524,52 +1524,91 @@ BRIDGE_JS_TEMPLATE = r"""
     root.appendChild(pill);
     document.body.appendChild(root);
 
-    // Fix 3rd-stage cover-art scaling: double-clicking/double-tapping the mini card advances to fullscreen
-    (function enhanceCoverArtDoubleClick() {
+    // Unified 3-stage cover-art card gestures & hamburger menu behavior for HA plugin
+    (function setupPlatformCardAndMenuGestures() {
       const frontFace = document.querySelector('.flip-face-front');
+      const flipCard = document.getElementById('flip-card');
       const widgetRoot = document.querySelector('.widget-root');
+      const hamburgerBtn = document.getElementById('hamburger-btn');
+      const playerScreen = document.getElementById('player-screen');
       if (!frontFace || !widgetRoot) return;
-      let miniTapId = null;
-      let miniStartX = 0;
-      let miniStartY = 0;
-      let lastMiniTapTime = 0;
-      let lastMiniTapX = 0;
-      let lastMiniTapY = 0;
+
+      let tapId = null;
+      let startX = 0;
+      let startY = 0;
+      let movedTooFar = false;
+      let lastTapTime = 0;
+      let lastTapX = 0;
+      let lastTapY = 0;
+      let singleTapTimer = null;
 
       frontFace.addEventListener('pointerdown', function(evt) {
-        if (!widgetRoot.classList.contains('milkdrop-focus-mini')) return;
+        if (flipCard && flipCard.classList.contains('is-flipped')) return;
+        if (widgetRoot.classList.contains('milkdrop-focus-full')) return;
         if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
-        miniTapId = evt.pointerId;
-        miniStartX = evt.clientX;
-        miniStartY = evt.clientY;
+        tapId = evt.pointerId;
+        startX = evt.clientX;
+        startY = evt.clientY;
+        movedTooFar = false;
+      }, { capture: true });
+
+      frontFace.addEventListener('pointermove', function(evt) {
+        if (tapId === null || evt.pointerId !== tapId || movedTooFar) return;
+        if (Math.hypot(evt.clientX - startX, evt.clientY - startY) > 16) {
+          movedTooFar = true;
+        }
       }, { capture: true });
 
       frontFace.addEventListener('pointerup', function(evt) {
-        if (miniTapId === null || evt.pointerId !== miniTapId) return;
-        miniTapId = null;
-        if (!widgetRoot.classList.contains('milkdrop-focus-mini')) return;
-        if (Math.hypot(evt.clientX - miniStartX, evt.clientY - miniStartY) > 16) return;
+        if (tapId === null || evt.pointerId !== tapId) return;
+        tapId = null;
+        if (movedTooFar) return;
+        if (flipCard && flipCard.classList.contains('is-flipped')) return;
+        if (widgetRoot.classList.contains('milkdrop-focus-full')) return;
+
+        // Take ownership of clean taps on .flip-face-front so single/double tap rules are exact
+        try { frontFace.releasePointerCapture(evt.pointerId); } catch (e) {}
+        evt.stopImmediatePropagation();
 
         const now = Date.now();
-        if (now - lastMiniTapTime <= 340 && Math.hypot(evt.clientX - lastMiniTapX, evt.clientY - lastMiniTapY) <= 45) {
-          lastMiniTapTime = 0;
-          try { frontFace.releasePointerCapture(evt.pointerId); } catch (e) {}
-          evt.stopImmediatePropagation();
+        const isMini = widgetRoot.classList.contains('milkdrop-focus-mini');
+        if (now - lastTapTime <= 260 && Math.hypot(evt.clientX - lastTapX, evt.clientY - lastTapY) <= 45) {
+          if (singleTapTimer) {
+            clearTimeout(singleTapTimer);
+            singleTapTimer = null;
+          }
+          lastTapTime = 0;
           if (typeof window.setMilkdropFocusMode === 'function') {
-            window.setMilkdropFocusMode('fullscreen');
+            window.setMilkdropFocusMode(isMini ? 'fullscreen' : 'mini');
           }
         } else {
-          lastMiniTapTime = now;
-          lastMiniTapX = evt.clientX;
-          lastMiniTapY = evt.clientY;
+          lastTapTime = now;
+          lastTapX = evt.clientX;
+          lastTapY = evt.clientY;
+          if (singleTapTimer) clearTimeout(singleTapTimer);
+          singleTapTimer = setTimeout(function() {
+            singleTapTimer = null;
+            lastTapTime = 0;
+            if (isMini) {
+              // Single tap small card = grow card
+              if (typeof window.setMilkdropFocusMode === 'function') {
+                window.setMilkdropFocusMode('normal');
+              }
+            } else {
+              // Single tap large card = flip to last menu item without expanding left menu
+              if (typeof window.setCardFlipped === 'function') window.setCardFlipped(true);
+              if (typeof window.loadActiveLibraryCategory === 'function') window.loadActiveLibraryCategory();
+            }
+          }, 260);
         }
       }, { capture: true });
 
       frontFace.addEventListener('pointercancel', function() {
-        miniTapId = null;
+        tapId = null;
+        movedTooFar = false;
       }, { capture: true });
 
-      // Swipe down in fullscreen mode to return to normal
+      // Touch slide down in fullscreen mode = grow card one step to small (mini)
       let fsSwipeId = null;
       let fsSwipeX = 0;
       let fsSwipeY = 0;
@@ -1590,10 +1629,45 @@ BRIDGE_JS_TEMPLATE = r"""
         const dy = evt.clientY - fsSwipeY;
         if (dy >= 36 && Math.abs(dy) > Math.abs(dx)) {
           if (typeof window.setMilkdropFocusMode === 'function') {
-            window.setMilkdropFocusMode('normal');
+            window.setMilkdropFocusMode('mini');
           }
         }
       }, { capture: true });
+
+      // Hamburger menu button behavior by card state
+      if (hamburgerBtn) {
+        hamburgerBtn.addEventListener('click', function(evt) {
+          evt.stopImmediatePropagation();
+          if (widgetRoot.classList.contains('milkdrop-focus-full')) {
+            // Card hidden + tap menu = grow card to large, do not flip card, do not show left menu
+            if (typeof window.setMilkdropFocusMode === 'function') window.setMilkdropFocusMode('normal');
+            if (typeof window.setCardFlipped === 'function') window.setCardFlipped(false);
+            if (typeof window.setNavOpen === 'function') window.setNavOpen(false);
+            return;
+          }
+          if (widgetRoot.classList.contains('milkdrop-focus-mini')) {
+            // Card small + tap menu = grow card, flip to last known menu, and expand left menu
+            if (typeof window.setMilkdropFocusMode === 'function') window.setMilkdropFocusMode('normal');
+            if (typeof window.setNavOpen === 'function') window.setNavOpen(true);
+            if (!flipCard || !flipCard.classList.contains('is-flipped')) {
+              if (typeof window.setCardFlipped === 'function') window.setCardFlipped(true);
+              if (typeof window.loadActiveLibraryCategory === 'function') window.loadActiveLibraryCategory();
+            }
+            return;
+          }
+          // Card large + tap menu = toggle left menu; when expanding, also flip card to last known menu
+          const isNavOpen = playerScreen && playerScreen.classList.contains('nav-open');
+          if (!isNavOpen) {
+            if (typeof window.setNavOpen === 'function') window.setNavOpen(true);
+            if (!flipCard || !flipCard.classList.contains('is-flipped')) {
+              if (typeof window.setCardFlipped === 'function') window.setCardFlipped(true);
+              if (typeof window.loadActiveLibraryCategory === 'function') window.loadActiveLibraryCategory();
+            }
+          } else {
+            if (typeof window.setNavOpen === 'function') window.setNavOpen(false);
+          }
+        }, { capture: true });
+      }
     })();
 
     let deferredInstallPrompt = null;
