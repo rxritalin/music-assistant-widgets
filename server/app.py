@@ -1536,7 +1536,7 @@ BRIDGE_JS_TEMPLATE = r"""
       let tapId = null;
       let startX = 0;
       let startY = 0;
-      let movedTooFar = false;
+      let swiped = false;
       let lastTapTime = 0;
       let lastTapX = 0;
       let lastTapY = 0;
@@ -1546,29 +1546,59 @@ BRIDGE_JS_TEMPLATE = r"""
         if (flipCard && flipCard.classList.contains('is-flipped')) return;
         if (widgetRoot.classList.contains('milkdrop-focus-full')) return;
         if (evt.button !== undefined && evt.button !== 0 && evt.pointerType === 'mouse') return;
+        // Take full ownership of frontFace pointer lifecycle so MA-Roon's listener never holds a stale pointerId
+        evt.stopImmediatePropagation();
         tapId = evt.pointerId;
         startX = evt.clientX;
         startY = evt.clientY;
-        movedTooFar = false;
+        swiped = false;
+        try { frontFace.setPointerCapture(evt.pointerId); } catch (e) {}
       }, { capture: true });
 
       frontFace.addEventListener('pointermove', function(evt) {
-        if (tapId === null || evt.pointerId !== tapId || movedTooFar) return;
-        if (Math.hypot(evt.clientX - startX, evt.clientY - startY) > 16) {
-          movedTooFar = true;
+        evt.stopImmediatePropagation();
+        if (tapId === null || evt.pointerId !== tapId || swiped) return;
+        if (evt.pointerType === 'mouse' && (evt.buttons & 1) === 0) {
+          tapId = null;
+          return;
+        }
+        if (flipCard && flipCard.classList.contains('is-flipped')) return;
+        if (widgetRoot.classList.contains('milkdrop-focus-full')) return;
+
+        const dx = evt.clientX - startX;
+        const dy = evt.clientY - startY;
+        const isMini = widgetRoot.classList.contains('milkdrop-focus-mini');
+        const upThreshold = isMini ? -22 : -36;
+        const downThreshold = 24;
+
+        if (Math.abs(dy) > Math.abs(dx)) {
+          if (dy <= upThreshold) {
+            swiped = true;
+            if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
+            lastTapTime = 0;
+            if (typeof window.setMilkdropFocusMode === 'function') {
+              window.setMilkdropFocusMode(isMini ? 'fullscreen' : 'mini');
+            }
+          } else if (dy >= downThreshold && isMini) {
+            swiped = true;
+            if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
+            lastTapTime = 0;
+            if (typeof window.setMilkdropFocusMode === 'function') {
+              window.setMilkdropFocusMode('normal');
+            }
+          }
         }
       }, { capture: true });
 
       frontFace.addEventListener('pointerup', function(evt) {
+        evt.stopImmediatePropagation();
         if (tapId === null || evt.pointerId !== tapId) return;
         tapId = null;
-        if (movedTooFar) return;
+        try { frontFace.releasePointerCapture(evt.pointerId); } catch (e) {}
+        if (swiped) return;
         if (flipCard && flipCard.classList.contains('is-flipped')) return;
         if (widgetRoot.classList.contains('milkdrop-focus-full')) return;
-
-        // Take ownership of clean taps on .flip-face-front so single/double tap rules are exact
-        try { frontFace.releasePointerCapture(evt.pointerId); } catch (e) {}
-        evt.stopImmediatePropagation();
+        if (Math.hypot(evt.clientX - startX, evt.clientY - startY) > 16) return;
 
         const now = Date.now();
         const isMini = widgetRoot.classList.contains('milkdrop-focus-mini');
@@ -1603,9 +1633,15 @@ BRIDGE_JS_TEMPLATE = r"""
         }
       }, { capture: true });
 
-      frontFace.addEventListener('pointercancel', function() {
+      frontFace.addEventListener('pointercancel', function(evt) {
+        evt.stopImmediatePropagation();
         tapId = null;
-        movedTooFar = false;
+        swiped = false;
+      }, { capture: true });
+
+      frontFace.addEventListener('lostpointercapture', function() {
+        tapId = null;
+        swiped = false;
       }, { capture: true });
 
       // Touch slide down in fullscreen mode = grow card one step to small (mini)
