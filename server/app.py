@@ -867,6 +867,7 @@ BRIDGE_JS_TEMPLATE = r"""
         width: var(--ma-canvas-w) !important;
         height: var(--ma-canvas-h) !important;
         flex: 0 0 auto !important;
+        transform: translateZ(0);
         border-radius: 12px;
         box-shadow: 0 24px 80px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.14);
       }
@@ -1198,6 +1199,42 @@ BRIDGE_JS_TEMPLATE = r"""
       }
       html[data-ma-layout="portrait"] .lyrics-stage.is-open {
         display: flex !important;
+      }
+
+      /* -------------------------------------------------------------------
+         5. 3-STAGE MILKDROP FOCUS MODE (mini & fullscreen) ACROSS ALL LAYOUTS
+         ------------------------------------------------------------------- */
+      html[data-ma-layout="split-tb"] .widget-root.milkdrop-focus-mini .track-metadata-block,
+      html[data-ma-layout="split-tb"] .widget-root.milkdrop-focus-mini .lyrics-stage {
+        opacity: 0.35 !important;
+      }
+      html[data-ma-layout="split-tb"] .widget-root.milkdrop-focus-full .track-metadata-block {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+      html[data-ma-layout] .widget-root.milkdrop-focus-full .lyrics-stage {
+        position: fixed !important;
+        left: 50% !important;
+        top: 50% !important;
+        right: auto !important;
+        bottom: auto !important;
+        width: 84vw !important;
+        max-width: 1500px !important;
+        flex: 0 0 auto !important;
+        transform: translate(-50%, calc(-50% + 28px)) !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        z-index: 20 !important;
+        display: flex !important;
+      }
+      html[data-ma-layout] .widget-root.milkdrop-focus-full .lyrics-stage.is-open {
+        transform: translate(-50%, -50%) !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+      }
+      html[data-ma-fit="framed"] .widget-root.milkdrop-focus-full .lyrics-stage {
+        width: calc(var(--ma-canvas-w) * 0.84) !important;
+        max-width: calc(var(--ma-canvas-w) * 0.88) !important;
       }
 
       #ma-platform-root {
