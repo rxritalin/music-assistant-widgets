@@ -3877,7 +3877,12 @@
         { id: 'woventhreads', name: 'Woven Cosine Threads', idx: 29 },
         { id: 'dottedlattice', name: 'Dotted Pulse Lattice', idx: 30 },
         { id: 'mirrorarches', name: 'Inverted Mirror Arches', idx: 31 },
-        { id: 'axisbeads', name: 'Oscillating Axis Beads', idx: 32 }
+        { id: 'axisbeads', name: 'Oscillating Axis Beads', idx: 32 },
+        { id: 'tancosorbs', name: 'Tan-Cos Prism Orbs', idx: 33 },
+        { id: 'diaggrid', name: 'Diagonal Grid Vortex', idx: 34 },
+        { id: 'logtunnel', name: 'Log-Polar Cosine Tunnel', idx: 35 },
+        { id: 'granulargrid', name: 'Granular Wave Grid', idx: 36 },
+        { id: 'invlogaura', name: 'Inverted Log Aura', idx: 37 }
       ];
 
       let kPrefs = { enabled: false, mode: 'random', sketch: 'kaleidoscope', expanded: true, quality: 'med', fps: '60', reactivity: '1', colorMode: 'spectrum' };
@@ -4306,7 +4311,7 @@
               vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),1.0-(cos(vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(i/8.0))*0.5+0.5),uSpec);
               col+=pow(oc*(oSize/max(0.015,length(p+pos))),vec3(1.35));
             }
-          } else {
+          } else if(uMode<32.5){
             float st=uTime*1.15;
             vec2 p=uv*1.25;
             float dist=length(p);
@@ -4321,6 +4326,97 @@
               vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),cos(vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(i/7.5))*0.5+0.5,uSpec);
               col+=pow(oc*(oSize/max(0.015,length(p-pos))),vec3(1.35));
             }
+          } else if(uMode<33.5){
+            float st=uTime*0.45;
+            vec2 p=uv*1.3;
+            float dist=length(p);
+            p*=k_rot(-0.8*st);
+            p=k_kale(p,6.0);
+            p*=k_rot(st);
+            p+=sin(1.4*dot(p+0.5*sin(p-st),p))*0.25;
+            float dn=dot(tan(clamp(p,-1.1,1.1)),cos(p));
+            p/=sign(dn)*max(0.35,abs(dn));
+            float vol=max(0.16,0.24+uBass*0.75+uMid*0.25);
+            for(float i=0.0;i<16.0;i+=1.0){
+              float t=i*3.14159/16.0*2.0;
+              vec2 pos=0.42*vec2(tan(cos(t-st/10.0)-st/10.0),cos(sin(t+st/10.0)+st/20.0));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),cos(vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(i/8.0))*0.5+0.5,uSpec);
+              float sz=max(0.012,(p.x*0.02*dist+0.036)*pow(vol,0.7));
+              col+=pow(oc*(sz/max(0.015,length(p+pos))),vec3(1.35));
+            }
+          } else if(uMode<34.5){
+            float st=uTime*1.8;
+            vec2 p=mix(uv*1.25,abs(uv*1.25),0.5+0.5*sin(uTime*0.3+uBass*0.5));
+            float dist=max(0.08,length(p));
+            float thing=0.04*sin(2.5*dot(p,p)/dist-st/2.0);
+            p*=k_rot(1.2*(dist-st/13.0));
+            float grid=cos(p.x*3.0-st/8.0)+sin(p.y*3.0+st/6.0);
+            p/=sign(thing*grid)*max(0.2,abs(thing*grid)*7.5);
+            p*=dist;
+            p.x=p.y;
+            float vol=max(0.18,0.25+uBass*0.75+uTreb*0.25);
+            for(int i=0;i<14;i++){
+              float fi=float(i);
+              p*=k_rot(dist*fi*0.4);
+              float t=fi*3.14159/14.0;
+              vec2 pos=0.35*vec2(tan(t),cos(t));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(fi,2.0)),cos(vec3(0.0,1.0,-1.0)*2.0944+3.14159*(st/20.0+fi/5.0))*0.5+0.5,uSpec);
+              col+=(vol*0.042)/max(0.025,length(p+pos))*oc;
+            }
+            col=pow(max(col,0.0),vec3(1.35));
+          } else if(uMode<35.5){
+            float st=uTime*0.95;
+            vec2 p=uv*1.35;
+            p=mix(p,abs(p),0.5+0.5*cos(uTime*0.25+uMid*0.4));
+            p*=k_rot(-st/3.0+length(0.6*cos(p-st/4.0)));
+            p=0.65*(log(max(vec2(0.05),abs(p)))+1.5*cos(p));
+            float dist=max(0.08,length(p));
+            float thing=0.04*sin(2.2*dot(p,p)/dist-st*2.0);
+            p*=k_rot(1.1*(dist+st*0.5));
+            float grid=cos(p.x*2.6-st/5.0)-sin(p.y*2.6-st/10.0);
+            p/=sign(thing*grid)*max(0.22,abs(thing*grid)*7.0);
+            p*=0.25*dist;
+            float vol=max(0.18,0.25+uBass*0.75+uMid*0.25);
+            for(int i=0;i<14;i++){
+              float fi=float(i);
+              p*=k_rot(dist*fi*0.35);
+              float t=fi*3.14159/14.0-st/140.0;
+              vec2 pos=0.35*vec2(tan(t),cos(t));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(fi,2.0)),cos(vec3(0.0,1.0,-1.0)*2.0944+3.14159*(st/500.0+p.y/8.0+fi/5.0))*0.5+0.5,uSpec);
+              col+=(vol*0.045)/max(0.025,length(p+pos))*oc;
+            }
+            col=pow(max(col,0.0),vec3(1.35));
+          } else if(uMode<36.5){
+            float st=uTime*0.75;
+            vec2 p=uv*1.4;
+            p*=k_rot(-st/5.0);
+            float dist=max(0.08,length(p));
+            float thing=dist*0.04*sin(2.4*dot(p,p)/dist-st*2.5);
+            float grid=cos(p.x*3.2-st)+sin(p.y*3.2+st*2.0);
+            p/=sign(thing*grid)*max(0.2,abs(thing*grid)*7.0);
+            p*=dist;
+            float ii=p.x*1.8;
+            vec2 pos=vec2(sin(ii),cos(ii));
+            vec3 oc=mix(mix(uCol1,uCol2,0.5+0.5*sin(ii)),cos(vec3(0.0,1.0,-1.0)*2.0944+3.14159*(ii/3.0))*0.5+0.5,uSpec);
+            float vol=max(0.22,0.3+uBass*0.8+uTreb*0.3);
+            col=vol*(0.18/max(0.03,length(p+pos)))*oc;
+            col=pow(max(col,0.0),vec3(1.3));
+          } else {
+            float st=uTime*0.85;
+            vec2 p=uv*1.35;
+            float dist=max(0.08,length(p));
+            for(int i=0;i<5;i++){
+              float fi=float(i);
+              p*=k_rot(0.4*sin(3.14159*(1.0+fi))+st*0.35*dist);
+              float t=fi*3.14159/5.0;
+              float a1=cos(fi*dist-p.x*0.8);
+              float b1=0.32*sin(t)*cos(st*0.9+p.x+sin(p.y*1.2));
+              float c1=sin(p.y*1.4);
+              vec2 pos=vec2(0.25-a1*p.x/dist*1.4+b1,0.38*cos(dist+p.x+t-st*1.8));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(fi,2.0)),cos(c1+vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(st*0.4))*0.5+0.5,uSpec);
+              col+=(0.12+uBass*0.1)/max(0.03,length(p-pos*0.9))*oc;
+            }
+            col=clamp(1.0-pow(abs(log(max(vec3(0.02),abs(col)))),vec3(1.35)),0.0,1.0)*(0.75+uBass*0.45);
           }
           gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
         }`;
