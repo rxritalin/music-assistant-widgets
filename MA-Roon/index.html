@@ -3864,7 +3864,12 @@
         { id: 'swirlkaleido', name: 'Swirl Kaleido Orbs', idx: 16 },
         { id: 'tangentcurtain', name: 'Drifting Tangent Curtain', idx: 17 },
         { id: 'originweb', name: 'Harmonic Origin Web', idx: 18 },
-        { id: 'amberlattice', name: 'Amber Lattice Invert', idx: 19 }
+        { id: 'amberlattice', name: 'Amber Lattice Invert', idx: 19 },
+        { id: 'cosripple', name: 'Cosine Ripple Field', idx: 20 },
+        { id: 'mirrorbutterfly', name: 'Mirror Butterfly Orbs', idx: 21 },
+        { id: 'cascaderibbon', name: 'Cascade Ribbon Orbs', idx: 22 },
+        { id: 'sineshells', name: 'Pulsing Sine Shells', idx: 23 },
+        { id: 'invstarburst', name: 'Inverted Starburst', idx: 24 }
       ];
 
       let kPrefs = { enabled: false, mode: 'random', sketch: 'kaleidoscope', expanded: true, quality: 'med', fps: '60', reactivity: '1', colorMode: 'spectrum' };
@@ -4075,7 +4080,7 @@
               vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),cos(st*0.5+vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(i/16.0))*0.5+0.5,uSpec);
               col+=pow(oc*(oSize/max(0.015,length(p))),vec3(1.35));
             }
-          } else {
+          } else if(uMode<19.5){
             float st=uTime*1.1;
             vec2 p=uv*1.6;
             p*=k_rot(1.0+st/35.0);
@@ -4089,6 +4094,88 @@
             col=amp*bSize/max(0.04,length(p-target*0.9))*oc;
             col=pow(max(vec3(1.25)-col,0.0),vec3(1.4));
             col.b*=0.42;
+          } else if(uMode<20.5){
+            float st=uTime*1.35;
+            vec2 p=uv*1.25;
+            p*=k_rot(st/20.0);
+            float dp=dot(p,p);
+            p-=cos(0.0005*dp)*sin(0.01*dp+st/12.0)*0.25;
+            float vol=max(0.16,0.24+uBass*0.75+uMid*0.25);
+            float oSize=pow(vol,0.7)*0.036;
+            for(float i=0.0;i<18.0;i+=1.0){
+              p.x-=0.10*cos((i+1.0)*p.y*0.6-st);
+              p.y+=0.10*cos((i+1.0)*p.x*0.6-st/2.5);
+              float t=i*3.14159/18.0*2.0;
+              vec2 pos=vec2(0.42*tan(t-st*0.5),0.42*cos(t-st/6.0));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),cos(p.x*0.2+p.y*0.05*st+vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(i/9.0))*0.5+0.5,uSpec);
+              col+=pow(oc*(oSize/max(0.015,length(p+pos))),vec3(1.35));
+            }
+          } else if(uMode<21.5){
+            float st=uTime*0.85;
+            vec2 p=uv*1.25;
+            p.x=abs(p.x);
+            p=p*cos(0.001*dot(p,p)-st/5.0);
+            float vol=max(0.16,0.24+uBass*0.75+uTreb*0.25);
+            float oSize=vol*0.038;
+            for(float i=0.0;i<16.0;i+=1.0){
+              p.y-=0.09*cos((i+1.0)*p.y*0.65-st);
+              p.x+=0.09*cos((i+1.0)*p.y*0.65-st/1.5);
+              float t=i*3.14159/16.0;
+              vec2 pos=vec2(0.46*tan(t+st/11.0)*sin(t-st)*cos(t+st/2.1),0.46*cos(t-st/2.2)*cos(t-st)*tan(t+st/3.0));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),cos(vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(i/8.0))*0.5+0.5,uSpec);
+              col+=pow(oc*(oSize/max(0.015,length(p+pos))),vec3(1.35));
+            }
+          } else if(uMode<22.5){
+            float st=uTime*1.25;
+            vec2 p=uv*1.25;
+            float vol=max(0.16,0.24+uBass*0.75+uMid*0.25);
+            float oSize=vol*0.04;
+            for(float i=0.0;i<16.0;i+=1.0){
+              p.y-=0.09*cos((i+1.0)*p.y*0.65-st);
+              p.x+=0.09*cos((i+1.0)*p.y*0.65-st/1.5);
+              float t=i*3.14159/16.0;
+              vec2 pos=vec2(0.42*tan(t+st*0.5),0.42*cos(t-st/2.2)*sin(t-st/3.0));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),cos(vec3(-2.0,0.0,-1.0)*2.0944+3.14159*(i/8.0))*0.5+0.5,uSpec);
+              col+=pow(oc*(oSize/max(0.015,length(p+pos))),vec3(1.35));
+            }
+          } else if(uMode<23.5){
+            float st=uTime*0.8;
+            vec2 p=uv*1.25;
+            p=normalize(p)/max(0.18,length(p));
+            float dist=length(p);
+            p*=k_rot(st*0.5);
+            p=sin(st+p);
+            p*=sin(dot(p,p)-st*1.25);
+            p*=k_rot(1.2*dist+st/1.7);
+            float vol=max(0.16,0.24+uBass*0.75+uMid*0.25);
+            float bSize=2.2/max(0.4,dist)*pow(vol,0.9)*0.028;
+            vec3 lastCol=uCol1;
+            for(float i=0.0;i<16.0;i+=1.0){
+              float t=st/7.0+i*3.14159/16.0;
+              vec2 pos=vec2(0.42*tan(t),0.42*sin(t));
+              vec3 oc=mix(mix(uCol1,uCol2,mod(i,2.0)),cos(vec3(0.0,1.0,-1.0)*2.0944+3.14159*(st*0.5+i/5.0))*0.5+0.5,uSpec);
+              lastCol=oc;
+              col+=oc*(bSize/max(0.02,length(p+pos)));
+            }
+            col=pow(dist,0.6)*pow(max(col,0.0),vec3(1.3))+0.18*lastCol;
+          } else {
+            float st=uTime*0.65;
+            vec2 p=uv*1.3;
+            p/=max(0.14,dot(p,p));
+            float dist=length(p);
+            p*=k_rot(st/3.0);
+            float vol=max(0.16,0.24+uBass*0.75+uTreb*0.25);
+            float bSize=vol*0.038;
+            vec3 lastCol=uCol2;
+            for(int i=5;i<20;i++){
+              float fi=float(i), t=fi*3.14159/20.0;
+              vec2 pos=0.38*vec2(tan(t-st*0.5),sin(t+st*0.25));
+              pos+=0.28*tan(st+fi-3.14159)*sin(t-st);
+              vec3 oc=mix(mix(uCol1,uCol2,mod(fi,2.0)),cos(vec3(0.0,1.0,-1.0)*2.0944+3.14159*(st/55.0+fi/10.0))*0.5+0.5,uSpec);
+              lastCol=oc;
+              col+=oc*(bSize/max(0.02,length(p+pos)));
+            }
+            col=pow(dist,0.5)*pow(max(col,0.0),vec3(1.3))+0.15*lastCol;
           }
           gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
         }`;
