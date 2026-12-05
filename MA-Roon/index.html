@@ -1977,13 +1977,7 @@
     let preferDynamicAccentOverride = false;
 
     function shouldUseDynamicAccent() {
-      if (getIcueProperty('dynamicTheme') === false) return false;
-      if (preferDynamicAccentOverride) return true;
-      const ac = getIcueProperty('accentColor');
-      if (typeof ac === 'string' && ac.trim() && ac.trim().toLowerCase() !== '#c084fc') {
-        return false;
-      }
-      return true;
+      return getIcueProperty('dynamicTheme') !== false;
     }
 
     function extractDynamicPaletteFromImage(imgEl) {
