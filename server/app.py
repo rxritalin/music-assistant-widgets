@@ -1826,6 +1826,552 @@ BRIDGE_JS_TEMPLATE = r"""
       }
     })();
 
+    // Lightweight Canvas 2D "Simple" Visualizer (Echo Show 5/8 & low-GPU friendly alternative to MilkDrop)
+    (function setupSimpleVisualizer() {
+      const modal = document.getElementById('milkdrop-modal');
+      const mdSwitch = document.getElementById('milkdrop-enabled-switch');
+      const mdRow = mdSwitch ? mdSwitch.closest('.milkdrop-menu-row') : null;
+      const mdStack = document.querySelector('#milkdrop-layer .milkdrop-stack');
+      const mdCanvas = document.getElementById('milkdrop-canvas');
+      const layerEl = document.getElementById('milkdrop-layer');
+      const presetSection = document.getElementById('milkdrop-preset-section');
+      const presetHeader = document.getElementById('milkdrop-preset-header');
+      const presetList = document.getElementById('milkdrop-preset-list');
+      const showingLabel = document.getElementById('milkdrop-showing-label');
+      const starBtn = document.getElementById('milkdrop-star-btn');
+      const chevron = document.getElementById('milkdrop-chevron');
+      if (!modal || !mdSwitch || !mdRow || !mdStack || !mdCanvas || !layerEl) return;
+
+      // 1. Rename "Enabled" -> "Enable Milkdrop" and add "Enable Simple" toggle row right below it
+      const mdLabel = mdRow.querySelector('.milkdrop-menu-label');
+      if (mdLabel) mdLabel.textContent = 'Enable Milkdrop';
+
+      const simpleRow = document.createElement('div');
+      simpleRow.className = 'milkdrop-menu-row';
+      simpleRow.id = 'simple-viz-row';
+      simpleRow.innerHTML = `
+        <svg id="simple-viz-icon" class="milkdrop-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12h3l2-5 3 10 3-14 3 12 2-3h4"></path>
+        </svg>
+        <span class="milkdrop-menu-label">Enable Simple</span>
+        <button id="simple-viz-enabled-switch" class="milkdrop-switch" type="button" role="switch" aria-checked="false" aria-label="Toggle Simple Visualizer">
+          <span class="milkdrop-switch-thumb"></span>
+        </button>
+      `;
+      mdRow.insertAdjacentElement('afterend', simpleRow);
+      const simpleSwitch = document.getElementById('simple-viz-enabled-switch');
+
+      // 2. Create sibling Canvas 2D element inside #milkdrop-layer .milkdrop-stack
+      const simpleCanvas = document.createElement('canvas');
+      simpleCanvas.id = 'simple-viz-canvas';
+      simpleCanvas.className = 'milkdrop-canvas';
+      simpleCanvas.style.display = 'none';
+      mdStack.appendChild(simpleCanvas);
+
+      const SIMPLE_STORAGE_KEY = 'ma_simple_viz_v1:' + widgetName + ':' + profileId;
+      const RANDOM_SIMPLE_VAL = '__random_simple__';
+      const SIMPLE_EFFECTS = [
+        { id: 'aura', name: 'Ambient Aura' },
+        { id: 'spectrum', name: 'Spectrum Bars' },
+        { id: 'waveform', name: 'Stereo Waveform' },
+        { id: 'radial', name: 'Radial Pulse' }
+      ];
+
+      function supportsWebGL2() {
+        try {
+          const c = document.createElement('canvas');
+          return Boolean(window.WebGL2RenderingContext && c.getContext('webgl2'));
+        } catch (e) {
+          return false;
+        }
+      }
+
+      let simplePrefs = {
+        enabled: false,
+        mode: 'random',
+        effect: 'aura',
+        expanded: true
+      };
+
+      try {
+        const raw = localStorage.getItem(SIMPLE_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            simplePrefs.enabled = Boolean(parsed.enabled);
+            if (parsed.mode === 'fixed' || parsed.mode === 'random') simplePrefs.mode = parsed.mode;
+            if (SIMPLE_EFFECTS.some(function(e) { return e.id === parsed.effect; })) simplePrefs.effect = parsed.effect;
+            if (typeof parsed.expanded === 'boolean') simplePrefs.expanded = parsed.expanded;
+          }
+        } else if (!supportsWebGL2()) {
+          // Automatic low-GPU fallback for Echo Show / older WebViews without WebGL2
+          simplePrefs.enabled = true;
+        }
+      } catch (e) {}
+
+      function saveSimplePrefs() {
+        try { localStorage.setItem(SIMPLE_STORAGE_KEY, JSON.stringify(simplePrefs)); } catch (e) {}
+      }
+
+      function isMilkdropOn() {
+        return mdSwitch.classList.contains('is-on');
+      }
+
+      // Enforce mutual exclusion on boot if Simple defaulted ON while MilkDrop was ON
+      if (simplePrefs.enabled && isMilkdropOn() && typeof milkdropController !== 'undefined') {
+        milkdropController.toggleEnabled();
+      }
+
+      let activeEffectId = simplePrefs.effect || 'aura';
+      let lastCycleAt = performance.now();
+      let lastTrackKey = '';
+      let rafId = null;
+      let lastDrawAt = 0;
+      const TARGET_FRAME_MS = 32; // ~30fps cap for cool/smooth Echo Show performance
+
+      const N_SAMPLES = 1024;
+      const waveM = new Uint8Array(N_SAMPLES);
+      const waveL = new Uint8Array(N_SAMPLES);
+      const waveR = new Uint8Array(N_SAMPLES);
+      const bars = new Float32Array(36);
+      const peaks = new Float32Array(36);
+      let smoothBass = 0;
+      let smoothMid = 0;
+      let smoothTreb = 0;
+      let simpleCtx = null;
+
+      function hexToRgbTuple(hex) {
+        const clean = String(hex || '').replace('#', '').trim();
+        if (clean.length === 3) {
+          return [
+            parseInt(clean[0] + clean[0], 16) || 192,
+            parseInt(clean[1] + clean[1], 16) || 132,
+            parseInt(clean[2] + clean[2], 16) || 252
+          ];
+        }
+        if (clean.length >= 6) {
+          return [
+            parseInt(clean.slice(0, 2), 16) || 192,
+            parseInt(clean.slice(2, 4), 16) || 132,
+            parseInt(clean.slice(4, 6), 16) || 252
+          ];
+        }
+        return [192, 132, 252];
+      }
+
+      function getPalette() {
+        const rootStyle = document.documentElement.style;
+        const accentHex = rootStyle.getPropertyValue('--active-accent').trim() || '#c084fc';
+        const rgb = hexToRgbTuple(accentHex);
+        const comp = [
+          Math.min(255, Math.round(rgb[2] * 0.85 + 35)),
+          Math.min(255, Math.round(rgb[0] * 0.72 + 45)),
+          Math.min(255, Math.round(rgb[1] * 0.9 + 55))
+        ];
+        return { primary: rgb, secondary: comp };
+      }
+
+      function fillProceduralWave(nowMs) {
+        const t = nowMs * 0.001;
+        const beat = Math.pow(Math.max(0, 1 - ((t * 2.05) % 1) * 3.1), 2.2);
+        const swell = 0.52 + 0.48 * Math.sin(t * 0.48);
+        for (let i = 0; i < N_SAMPLES; i++) {
+          const n = i / N_SAMPLES;
+          const b = Math.sin(n * Math.PI * 6 + t * 11.0) * (36 * beat + 14 * swell);
+          const mL = Math.sin(n * Math.PI * 24 + t * 21.0) * (20 * swell + 12 * beat);
+          const mR = Math.cos(n * Math.PI * 28 - t * 18.0) * (20 * swell + 12 * beat);
+          const tr = Math.sin(n * Math.PI * 76 + t * 55.0) * (9 * beat + 5);
+          waveL[i] = Math.max(0, Math.min(255, Math.round(128 + b + mL + tr)));
+          waveR[i] = Math.max(0, Math.min(255, Math.round(128 + b * 0.95 + mR - tr * 0.6)));
+          waveM[i] = Math.round((waveL[i] + waveR[i]) * 0.5);
+        }
+      }
+
+      function analyzeWaveform() {
+        let bassAcc = 0, midAcc = 0, trebAcc = 0;
+        const binCount = bars.length;
+        const step = Math.floor(N_SAMPLES / binCount);
+        for (let b = 0; b < binCount; b++) {
+          let sum = 0;
+          let maxDelta = 0;
+          const base = b * step;
+          for (let j = 0; j < step; j++) {
+            const v = Math.abs(waveM[base + j] - 128) / 128;
+            const d = j > 0 ? Math.abs(waveM[base + j] - waveM[base + j - 1]) / 128 : 0;
+            sum += v;
+            if (d > maxDelta) maxDelta = d;
+          }
+          const rawEnergy = Math.min(1, (sum / step) * 2.4 + maxDelta * 0.65);
+          bars[b] = bars[b] * 0.72 + rawEnergy * 0.28;
+          if (bars[b] > peaks[b]) peaks[b] = bars[b];
+          else peaks[b] = Math.max(0, peaks[b] - 0.012);
+
+          if (b < 8) bassAcc += bars[b];
+          else if (b < 22) midAcc += bars[b];
+          else trebAcc += bars[b];
+        }
+        smoothBass = smoothBass * 0.75 + (bassAcc / 8) * 0.25;
+        smoothMid = smoothMid * 0.75 + (midAcc / 14) * 0.25;
+        smoothTreb = smoothTreb * 0.75 + (trebAcc / (binCount - 22)) * 0.25;
+      }
+
+      function pickNextSimpleEffect(forceDifferent) {
+        if (simplePrefs.mode === 'fixed') {
+          activeEffectId = simplePrefs.effect || 'aura';
+          return;
+        }
+        const pool = SIMPLE_EFFECTS.map(function(e) { return e.id; });
+        let next = pool[Math.floor(Math.random() * pool.length)];
+        if (forceDifferent && pool.length > 1 && next === activeEffectId) {
+          next = pool[(pool.indexOf(activeEffectId) + 1) % pool.length];
+        }
+        activeEffectId = next;
+        lastCycleAt = performance.now();
+        renderSimpleHeaderOnly();
+      }
+
+      function drawAura(ctx, w, h, t, pal) {
+        const p = pal.primary;
+        const s = pal.secondary;
+        const blobs = [
+          { x: 0.28 + Math.sin(t * 0.41) * 0.16, y: 0.38 + Math.cos(t * 0.33) * 0.16, r: 0.42 + smoothBass * 0.22, c: p, a: 0.46 + smoothBass * 0.26 },
+          { x: 0.72 + Math.cos(t * 0.37) * 0.15, y: 0.58 + Math.sin(t * 0.45) * 0.16, r: 0.40 + smoothMid * 0.20, c: s, a: 0.42 + smoothMid * 0.24 },
+          { x: 0.50 + Math.sin(t * 0.52 + 1.5) * 0.20, y: 0.48 + Math.cos(t * 0.29) * 0.18, r: 0.34 + smoothTreb * 0.18, c: p, a: 0.30 + smoothTreb * 0.22 }
+        ];
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < blobs.length; i++) {
+          const b = blobs[i];
+          const cx = b.x * w;
+          const cy = b.y * h;
+          const rad = Math.min(w, h) * b.r;
+          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+          g.addColorStop(0, 'rgba(' + b.c[0] + ',' + b.c[1] + ',' + b.c[2] + ',' + Math.min(0.85, b.a).toFixed(3) + ')');
+          g.addColorStop(1, 'rgba(' + b.c[0] + ',' + b.c[1] + ',' + b.c[2] + ',0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+
+      function drawSpectrum(ctx, w, h, pal) {
+        const p = pal.primary;
+        const s = pal.secondary;
+        const count = bars.length;
+        const totalW = w * 0.88;
+        const startX = (w - totalW) * 0.5;
+        const slotW = totalW / count;
+        const barW = Math.max(3, slotW * 0.62);
+        const cy = h * 0.52;
+        const maxHalfH = h * 0.36;
+
+        const grad = ctx.createLinearGradient(0, cy - maxHalfH, 0, cy + maxHalfH);
+        grad.addColorStop(0, 'rgba(' + s[0] + ',' + s[1] + ',' + s[2] + ',0.92)');
+        grad.addColorStop(0.5, 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',0.95)');
+        grad.addColorStop(1, 'rgba(' + s[0] + ',' + s[1] + ',' + s[2] + ',0.75)');
+        ctx.fillStyle = grad;
+
+        for (let i = 0; i < count; i++) {
+          const val = Math.max(0.03, bars[i]);
+          const bh = val * maxHalfH;
+          const x = startX + i * slotW + (slotW - barW) * 0.5;
+          const r = Math.min(barW * 0.5, bh);
+          ctx.beginPath();
+          ctx.roundRect(x, cy - bh, barW, bh * 2, r);
+          ctx.fill();
+
+          const py = cy - peaks[i] * maxHalfH - 3;
+          ctx.fillStyle = 'rgba(255,255,255,0.65)';
+          ctx.fillRect(x, py, barW, 2);
+          ctx.fillStyle = grad;
+        }
+      }
+
+      function drawWaveform(ctx, w, h, pal) {
+        const p = pal.primary;
+        const s = pal.secondary;
+        const channels = [
+          { data: waveL, yOff: h * 0.44, amp: h * 0.24, col: p, lw: 3.0 },
+          { data: waveR, yOff: h * 0.56, amp: h * 0.24, col: s, lw: 2.6 }
+        ];
+        const pts = 72;
+        const step = Math.floor(N_SAMPLES / pts);
+
+        for (let c = 0; c < channels.length; c++) {
+          const ch = channels[c];
+          ctx.beginPath();
+          for (let i = 0; i <= pts; i++) {
+            const idx = Math.min(N_SAMPLES - 1, i * step);
+            const v = (ch.data[idx] - 128) / 128;
+            const x = (i / pts) * w;
+            const y = ch.yOff + v * ch.amp;
+            if (i === 0) ctx.moveTo(x, y);
+            else {
+              const prevIdx = Math.min(N_SAMPLES - 1, (i - 1) * step);
+              const px = ((i - 1) / pts) * w;
+              const py = ch.yOff + ((ch.data[prevIdx] - 128) / 128) * ch.amp;
+              ctx.quadraticCurveTo(px, py, (px + x) * 0.5, (py + y) * 0.5);
+            }
+          }
+          ctx.strokeStyle = 'rgba(' + ch.col[0] + ',' + ch.col[1] + ',' + ch.col[2] + ',0.32)';
+          ctx.lineWidth = ch.lw * 3.2;
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(' + ch.col[0] + ',' + ch.col[1] + ',' + ch.col[2] + ',0.92)';
+          ctx.lineWidth = ch.lw;
+          ctx.stroke();
+        }
+      }
+
+      function drawRadial(ctx, w, h, t, pal) {
+        const p = pal.primary;
+        const s = pal.secondary;
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const baseR = Math.min(w, h) * (0.19 + smoothBass * 0.07);
+        const count = 48;
+
+        const glow = ctx.createRadialGradient(cx, cy, baseR * 0.2, cx, cy, baseR * 2.1);
+        glow.addColorStop(0, 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',' + (0.28 + smoothBass * 0.30).toFixed(3) + ')');
+        glow.addColorStop(1, 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseR * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.lineCap = 'round';
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + t * 0.25;
+          const bIdx = Math.floor((i / count) * bars.length);
+          const len = baseR * (0.14 + bars[bIdx] * 0.92);
+          const x1 = cx + Math.cos(ang) * baseR;
+          const y1 = cy + Math.sin(ang) * baseR;
+          const x2 = cx + Math.cos(ang) * (baseR + len);
+          const y2 = cy + Math.sin(ang) * (baseR + len);
+          ctx.strokeStyle = i % 2 === 0
+            ? 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',0.88)'
+            : 'rgba(' + s[0] + ',' + s[1] + ',' + s[2] + ',0.84)';
+          ctx.lineWidth = Math.max(2, Math.min(w, h) * 0.008);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+      }
+
+      function renderSimpleFrame(now) {
+        rafId = null;
+        if (!simplePrefs.enabled || (typeof state !== 'undefined' && state.isStandby) || document.hidden) return;
+        const snap = typeof getCurrentPlaybackSnapshot === 'function' ? getCurrentPlaybackSnapshot() : null;
+        if (!snap || !snap.isPlaying) {
+          layerEl.classList.remove('is-active');
+          return;
+        }
+
+        if (now - lastDrawAt < TARGET_FRAME_MS) {
+          rafId = requestAnimationFrame(renderSimpleFrame);
+          return;
+        }
+        lastDrawAt = now;
+
+        if (simplePrefs.mode === 'random' && now - lastCycleAt > 25000) {
+          pickNextSimpleEffect(true);
+        }
+
+        const rectW = simpleCanvas.clientWidth || window.innerWidth || 800;
+        const rectH = simpleCanvas.clientHeight || window.innerHeight || 480;
+        const targetW = Math.max(240, Math.round(rectW * 0.60));
+        const targetH = Math.max(140, Math.round(rectH * 0.60));
+        if (simpleCanvas.width !== targetW || simpleCanvas.height !== targetH) {
+          simpleCanvas.width = targetW;
+          simpleCanvas.height = targetH;
+        }
+        if (!simpleCtx) simpleCtx = simpleCanvas.getContext('2d');
+        if (!simpleCtx) return;
+
+        const hasLive = typeof sendspinController !== 'undefined' &&
+          sendspinController.sampleLiveWaveform(waveM, waveL, waveR);
+        if (!hasLive) {
+          fillProceduralWave(now);
+        }
+        analyzeWaveform();
+
+        simpleCtx.clearRect(0, 0, targetW, targetH);
+        const pal = getPalette();
+        const t = now * 0.001;
+
+        if (activeEffectId === 'spectrum') drawSpectrum(simpleCtx, targetW, targetH, pal);
+        else if (activeEffectId === 'waveform') drawWaveform(simpleCtx, targetW, targetH, pal);
+        else if (activeEffectId === 'radial') drawRadial(simpleCtx, targetW, targetH, t, pal);
+        else drawAura(simpleCtx, targetW, targetH, t, pal);
+
+        rafId = requestAnimationFrame(renderSimpleFrame);
+      }
+
+      function startSimpleLoop() {
+        if (rafId === null) {
+          rafId = requestAnimationFrame(renderSimpleFrame);
+        }
+      }
+
+      function stopSimpleLoop() {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      }
+
+      function getEffectDisplayName(id) {
+        const found = SIMPLE_EFFECTS.find(function(e) { return e.id === id; });
+        return found ? found.name : 'Ambient Aura';
+      }
+
+      function renderSimpleHeaderOnly() {
+        if (!simplePrefs.enabled || !showingLabel) return;
+        const name = getEffectDisplayName(activeEffectId);
+        showingLabel.textContent = simplePrefs.mode === 'random' ? ('\u27f3 ' + name) : name;
+      }
+
+      function syncSimpleUI() {
+        simpleSwitch.classList.toggle('is-on', simplePrefs.enabled);
+        simpleSwitch.setAttribute('aria-checked', String(simplePrefs.enabled));
+        mdCanvas.style.display = simplePrefs.enabled ? 'none' : '';
+        simpleCanvas.style.display = simplePrefs.enabled ? 'block' : 'none';
+
+        if (!simplePrefs.enabled) {
+          if (starBtn) starBtn.style.display = '';
+          return;
+        }
+
+        if (presetSection) presetSection.style.display = 'flex';
+        if (starBtn) starBtn.style.display = 'none';
+        if (chevron) chevron.classList.toggle('is-open', Boolean(simplePrefs.expanded));
+        if (presetList) presetList.style.display = simplePrefs.expanded ? 'flex' : 'none';
+        renderSimpleHeaderOnly();
+
+        if (!presetList) return;
+        const checkSvg = '<svg class="milkdrop-preset-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+        const isRand = simplePrefs.mode === 'random';
+        let html = '<button type="button" class="milkdrop-preset-item' + (isRand ? ' is-selected' : '') + '" data-simple-val="' + RANDOM_SIMPLE_VAL + '">' +
+          '<span class="milkdrop-preset-item-name">Random simple</span>' + (isRand ? checkSvg : '') + '</button>';
+        html += '<div class="milkdrop-menu-sep"></div>';
+        SIMPLE_EFFECTS.forEach(function(eff) {
+          const isSel = simplePrefs.mode === 'fixed' && simplePrefs.effect === eff.id;
+          html += '<button type="button" class="milkdrop-preset-item' + (isSel ? ' is-selected' : '') + '" data-simple-val="' + eff.id + '">' +
+            '<span class="milkdrop-preset-item-name">' + eff.name + '</span>' + (isSel ? checkSvg : '') + '</button>';
+        });
+        presetList.innerHTML = html;
+      }
+
+      function syncSimplePlayback(snap) {
+        syncSimpleUI();
+        if (!simplePrefs.enabled) {
+          stopSimpleLoop();
+          return;
+        }
+        const currentSnap = snap || (typeof getCurrentPlaybackSnapshot === 'function' ? getCurrentPlaybackSnapshot() : null);
+        const isPlaying = Boolean(currentSnap && currentSnap.isPlaying) && !(typeof state !== 'undefined' && state.isStandby);
+        if (currentSnap && currentSnap.trackKey && currentSnap.trackKey !== lastTrackKey) {
+          const hadPrev = Boolean(lastTrackKey);
+          lastTrackKey = currentSnap.trackKey;
+          if (hadPrev && isPlaying && simplePrefs.mode === 'random') {
+            pickNextSimpleEffect(true);
+          }
+        }
+        if (isPlaying) {
+          layerEl.classList.add('is-active');
+          startSimpleLoop();
+        } else {
+          layerEl.classList.remove('is-active');
+          stopSimpleLoop();
+        }
+      }
+
+      // Wrap milkdropController.sync and openModal so Simple stays synced on every state tick
+      if (typeof milkdropController !== 'undefined') {
+        const origSync = milkdropController.sync;
+        milkdropController.sync = function(snap) {
+          origSync(snap);
+          if (simplePrefs.enabled) {
+            syncSimplePlayback(snap);
+          } else {
+            simpleCanvas.style.display = 'none';
+            mdCanvas.style.display = '';
+            if (starBtn) starBtn.style.display = '';
+          }
+        };
+        const origOpen = milkdropController.openModal;
+        milkdropController.openModal = function() {
+          origOpen();
+          syncSimpleUI();
+        };
+      }
+
+      // Mutual exclusion: Enable Milkdrop <-> Enable Simple
+      mdSwitch.addEventListener('click', function() {
+        setTimeout(function() {
+          if (isMilkdropOn() && simplePrefs.enabled) {
+            simplePrefs.enabled = false;
+            saveSimplePrefs();
+            stopSimpleLoop();
+          }
+          syncSimplePlayback();
+        }, 0);
+      });
+
+      simpleSwitch.addEventListener('click', function() {
+        simplePrefs.enabled = !simplePrefs.enabled;
+        if (simplePrefs.enabled && isMilkdropOn() && typeof milkdropController !== 'undefined') {
+          milkdropController.toggleEnabled();
+        }
+        saveSimplePrefs();
+        if (!simplePrefs.enabled && typeof milkdropController !== 'undefined') {
+          milkdropController.openModal();
+          milkdropController.sync();
+        } else {
+          syncSimplePlayback();
+        }
+      });
+
+      if (presetHeader) {
+        presetHeader.addEventListener('click', function(evt) {
+          if (!simplePrefs.enabled) return;
+          if (evt.target && evt.target.closest && evt.target.closest('#milkdrop-star-btn')) return;
+          evt.stopImmediatePropagation();
+          simplePrefs.expanded = !simplePrefs.expanded;
+          saveSimplePrefs();
+          syncSimpleUI();
+        }, { capture: true });
+      }
+
+      if (presetList) {
+        presetList.addEventListener('click', function(evt) {
+          if (!simplePrefs.enabled) return;
+          const itemEl = evt.target && evt.target.closest ? evt.target.closest('.milkdrop-preset-item[data-simple-val]') : null;
+          if (!itemEl) return;
+          evt.stopImmediatePropagation();
+          const val = itemEl.getAttribute('data-simple-val');
+          if (val === RANDOM_SIMPLE_VAL) {
+            simplePrefs.mode = 'random';
+            pickNextSimpleEffect(true);
+          } else {
+            simplePrefs.mode = 'fixed';
+            simplePrefs.effect = val;
+            activeEffectId = val;
+          }
+          saveSimplePrefs();
+          syncSimpleUI();
+        }, { capture: true });
+      }
+
+      document.addEventListener('visibilitychange', function() {
+        if (simplePrefs.enabled) syncSimplePlayback();
+      });
+
+      syncSimplePlayback();
+    })();
+
     let deferredInstallPrompt = null;
     const installBtn = drawer.querySelector('#ma-plat-install-pwa');
     window.addEventListener('beforeinstallprompt', function(e) {
