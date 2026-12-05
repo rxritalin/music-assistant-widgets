@@ -2782,13 +2782,23 @@ BRIDGE_JS_TEMPLATE = r"""
         });
       }
 
-      // Mutual exclusion: Enable Milkdrop <-> Enable Simple
+      // Mutual exclusion: Enable Milkdrop <-> Enable Kaleidosync <-> Enable Simple
+      window.__maDisableSimpleViz = function() {
+        if (!simplePrefs.enabled) return;
+        simplePrefs.enabled = false;
+        saveSimplePrefs();
+        stopSimpleLoop();
+        simpleSwitch.classList.remove('is-on');
+        simpleSwitch.setAttribute('aria-checked', 'false');
+        simpleCanvas.style.display = 'none';
+        applySimpleBgArtVisibility();
+      };
+
       mdSwitch.addEventListener('click', function() {
         setTimeout(function() {
-          if (isMilkdropOn() && simplePrefs.enabled) {
-            simplePrefs.enabled = false;
-            saveSimplePrefs();
-            stopSimpleLoop();
+          if (isMilkdropOn()) {
+            if (typeof window.__maDisableSimpleViz === 'function') window.__maDisableSimpleViz();
+            if (typeof window.__maDisableKaleidoViz === 'function') window.__maDisableKaleidoViz();
           }
           syncSimplePlayback();
         }, 0);
@@ -2796,8 +2806,13 @@ BRIDGE_JS_TEMPLATE = r"""
 
       simpleSwitch.addEventListener('click', function() {
         simplePrefs.enabled = !simplePrefs.enabled;
-        if (simplePrefs.enabled && isMilkdropOn() && typeof milkdropController !== 'undefined') {
-          milkdropController.toggleEnabled();
+        if (simplePrefs.enabled) {
+          if (isMilkdropOn() && typeof milkdropController !== 'undefined') {
+            milkdropController.toggleEnabled();
+          }
+          if (typeof window.__maDisableKaleidoViz === 'function') {
+            window.__maDisableKaleidoViz();
+          }
         }
         saveSimplePrefs();
         if (!simplePrefs.enabled && typeof milkdropController !== 'undefined') {
@@ -2882,6 +2897,572 @@ BRIDGE_JS_TEMPLATE = r"""
       });
 
       syncSimplePlayback();
+    })();
+
+    // Lightweight WebGL1 "Kaleidosync" Visualizer (inspired by 5ht.space/sketches, Echo Show 5/8 friendly)
+    (function setupKaleidoVisualizer() {
+      const modal = document.getElementById('milkdrop-modal');
+      const mdSwitch = document.getElementById('milkdrop-enabled-switch');
+      const mdRow = mdSwitch ? mdSwitch.closest('.milkdrop-menu-row') : null;
+      const mdStack = document.querySelector('#milkdrop-layer .milkdrop-stack');
+      const mdCanvas = document.getElementById('milkdrop-canvas');
+      const layerEl = document.getElementById('milkdrop-layer');
+      const presetSection = document.getElementById('milkdrop-preset-section');
+      const presetHeader = document.getElementById('milkdrop-preset-header');
+      const presetList = document.getElementById('milkdrop-preset-list');
+      const showingLabel = document.getElementById('milkdrop-showing-label');
+      const starBtn = document.getElementById('milkdrop-star-btn');
+      const chevron = document.getElementById('milkdrop-chevron');
+      if (!modal || !mdSwitch || !mdRow || !mdStack || !mdCanvas || !layerEl) return;
+
+      // Insert "Enable Kaleidosync" row right below "Enable Milkdrop"
+      const kaleidoRow = document.createElement('div');
+      kaleidoRow.className = 'milkdrop-menu-row';
+      kaleidoRow.id = 'kaleido-viz-row';
+      kaleidoRow.innerHTML = `
+        <svg id="kaleido-viz-icon" class="milkdrop-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 19 7 22 15 16 21 8 21 2 15 5 7 12 2"></polygon>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+        <span class="milkdrop-menu-label">Enable Kaleidosync</span>
+        <button id="kaleido-enabled-switch" class="milkdrop-switch" type="button" role="switch" aria-checked="false" aria-label="Toggle Kaleidosync Visualizer">
+          <span class="milkdrop-switch-thumb"></span>
+        </button>
+      `;
+      mdRow.insertAdjacentElement('afterend', kaleidoRow);
+      const kaleidoSwitch = document.getElementById('kaleido-enabled-switch');
+
+      // Create dedicated WebGL1 canvas inside #milkdrop-layer .milkdrop-stack
+      const kaleidoCanvas = document.createElement('canvas');
+      kaleidoCanvas.id = 'kaleido-canvas';
+      kaleidoCanvas.className = 'milkdrop-canvas';
+      kaleidoCanvas.style.display = 'none';
+      mdStack.appendChild(kaleidoCanvas);
+
+      const KALEIDO_STORAGE_KEY = 'ma_kaleido_viz_v1:' + widgetFolder + ':' + activeProfileId;
+      const RANDOM_KALEIDO_VAL = '__random_kaleido__';
+      const KALEIDO_SKETCHES = [
+        { id: 'kaleidoscope', name: 'Kaleidoscope', idx: 0 },
+        { id: 'wavesync', name: 'Wavesync', idx: 1 },
+        { id: 'tunnel', name: 'Neon Tunnel', idx: 2 },
+        { id: 'prism', name: 'Prism Mandala', idx: 3 },
+        { id: 'plasma', name: 'Plasma Drift', idx: 4 }
+      ];
+
+      function isWeakGpuDevice() {
+        try {
+          const c = document.createElement('canvas');
+          const hasGl2 = Boolean(window.WebGL2RenderingContext && c.getContext('webgl2'));
+          const ua = navigator.userAgent || '';
+          return !hasGl2 || /Silk|Echo|AFT/i.test(ua);
+        } catch (e) {
+          return true;
+        }
+      }
+
+      let kPrefs = {
+        enabled: false,
+        mode: 'random',
+        sketch: 'kaleidoscope',
+        expanded: true,
+        quality: isWeakGpuDevice() ? 'low' : 'med', // 'low' (0.35x) | 'med' (0.55x) | 'high' (0.85x)
+        fps: '30',          // '30' | '60'
+        reactivity: '1',    // '1' | '1.5' | '2' | '3'
+        colorMode: 'spectrum' // 'spectrum' | 'reactive'
+      };
+
+      try {
+        const raw = localStorage.getItem(KALEIDO_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            Object.keys(kPrefs).forEach(function(k) {
+              if (k in parsed && typeof parsed[k] === typeof kPrefs[k]) kPrefs[k] = parsed[k];
+            });
+            if (!KALEIDO_SKETCHES.some(function(s) { return s.id === kPrefs.sketch; })) {
+              kPrefs.sketch = 'kaleidoscope';
+            }
+          }
+        }
+      } catch (e) {}
+
+      function saveKPrefs() {
+        try { localStorage.setItem(KALEIDO_STORAGE_KEY, JSON.stringify(kPrefs)); } catch (e) {}
+      }
+
+      function isMilkdropOn() {
+        return mdSwitch.classList.contains('is-on');
+      }
+
+      if (kPrefs.enabled) {
+        if (isMilkdropOn() && typeof milkdropController !== 'undefined') milkdropController.toggleEnabled();
+        if (typeof window.__maDisableSimpleViz === 'function') window.__maDisableSimpleViz();
+      }
+
+      let activeSketchId = kPrefs.sketch || 'kaleidoscope';
+      let lastCycleAt = performance.now();
+      let lastTrackKey = '';
+      let rafId = null;
+      let lastDrawAt = 0;
+
+      const N_SAMPLES = 1024;
+      const waveM = new Uint8Array(N_SAMPLES);
+      const waveL = new Uint8Array(N_SAMPLES);
+      const waveR = new Uint8Array(N_SAMPLES);
+      let sBass = 0, sMid = 0, sTreb = 0;
+      let gl = null, glProg = null, glPosBuf = null, glFailed = false;
+      let uLoc = {};
+
+      const VERT_SRC = [
+        'attribute vec2 aPos;',
+        'void main() { gl_Position = vec4(aPos, 0.0, 1.0); }'
+      ].join('\n');
+
+      const FRAG_SRC = [
+        'precision mediump float;',
+        'uniform vec2 uRes;',
+        'uniform float uTime;',
+        'uniform float uBass;',
+        'uniform float uMid;',
+        'uniform float uTreb;',
+        'uniform vec3 uCol1;',
+        'uniform vec3 uCol2;',
+        'uniform float uMode;',
+        'uniform float uSpec;',
+        'vec3 pal(float t) {',
+        '  vec3 spec = 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));',
+        '  vec3 react = mix(uCol1, uCol2, 0.5 + 0.5 * sin(t * 6.28318));',
+        '  return mix(react, spec, uSpec);',
+        '}',
+        'void main() {',
+        '  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);',
+        '  float r = length(uv);',
+        '  float a = atan(uv.y, uv.x);',
+        '  vec3 col = vec3(0.0);',
+        '  if (uMode < 0.5) {',
+        '    float segs = 6.0;',
+        '    float ka = abs(mod(a + uTime * 0.18, 6.28318 / segs) - 3.14159 / segs);',
+        '    vec2 p = vec2(cos(ka), sin(ka)) * (r * (1.4 - uBass * 0.35));',
+        '    float v = sin(p.x * 8.0 + uTime * 1.4) + cos(p.y * 8.0 - uTime * 1.1) + sin((p.x + p.y) * 6.0 + uBass * 4.0);',
+        '    float rings = smoothstep(0.15, 0.95, abs(sin(r * 10.0 - uTime * 2.0 - uMid * 2.5)));',
+        '    col = pal(v * 0.18 + r * 0.4 + uTime * 0.08) * (0.45 + 0.55 * rings) * (0.65 + uBass * 0.7);',
+        '  } else if (uMode < 1.5) {',
+        '    float w1 = sin(uv.x * 7.0 + uTime * 1.8 + sin(uv.y * 4.0 + uTime) * (1.2 + uBass));',
+        '    float w2 = cos(uv.y * 6.0 - uTime * 1.3 + sin(uv.x * 5.0 - uTime * 0.8) * (1.1 + uMid));',
+        '    float band = abs(w1 + w2) * 0.5;',
+        '    float glow = 0.08 / max(0.05, abs(uv.y - 0.25 * sin(uv.x * 4.0 + uTime * 2.0) * (0.6 + uBass)));',
+        '    col = pal(band * 0.45 + uv.x * 0.25 + uTime * 0.07) * (0.45 + band * 0.5) + pal(uTime * 0.15) * glow * (0.35 + uTreb);',
+        '  } else if (uMode < 2.5) {',
+        '    float z = 0.35 / max(0.06, r) + uTime * (1.4 + uBass * 1.6);',
+        '    float tw = a * 3.0 + sin(z * 0.8) * (0.8 + uMid);',
+        '    float grid = abs(sin(z * 2.2)) * abs(cos(tw * 2.0));',
+        '    col = pal(z * 0.12 + a / 6.28318) * pow(grid, 0.55) * (0.55 + uBass * 0.85) * smoothstep(0.02, 0.35, r);',
+        '  } else if (uMode < 3.5) {',
+        '    float segs = 8.0;',
+        '    float ka = abs(mod(a - uTime * 0.12, 6.28318 / segs) - 3.14159 / segs);',
+        '    vec2 p = vec2(cos(ka), sin(ka)) * r;',
+        '    float facet = abs(sin(p.x * 12.0 + uMid * 3.0) * cos(p.y * 12.0 - uTime * 1.2));',
+        '    float halo = smoothstep(0.85, 0.05, abs(r - (0.38 + uBass * 0.14)));',
+        '    col = pal(facet * 0.6 + r * 0.35 + uTime * 0.06) * (0.4 + facet * 0.75) + pal(uTreb * 0.5 + 0.2) * halo * 0.45;',
+        '  } else {',
+        '    float v1 = sin(uv.x * 3.8 + uTime * 0.9);',
+        '    float v2 = sin(uv.y * 3.6 - uTime * 0.8);',
+        '    float v3 = sin((uv.x + uv.y) * 3.2 + uTime * 1.1 + uBass * 2.0);',
+        '    float v4 = sin(r * 6.0 - uTime * 1.5 - uMid * 2.0);',
+        '    float v = (v1 + v2 + v3 + v4) * 0.25;',
+        '    col = pal(v * 0.65 + uTime * 0.05) * (0.58 + 0.42 * sin(v * 3.14159 + uTreb * 2.0)) * (0.75 + uBass * 0.45);',
+        '  }',
+        '  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);',
+        '}'
+      ].join('\n');
+
+      function initWebGL1() {
+        if (gl && glProg) return true;
+        if (glFailed) return false;
+        try {
+          gl = kaleidoCanvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false }) ||
+               kaleidoCanvas.getContext('experimental-webgl', { alpha: false, antialias: false });
+          if (!gl) { glFailed = true; return false; }
+
+          function compile(type, src) {
+            const sh = gl.createShader(type);
+            gl.shaderSource(sh, src);
+            gl.compileShader(sh);
+            if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+              gl.deleteShader(sh);
+              return null;
+            }
+            return sh;
+          }
+          const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
+          const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
+          if (!vs || !fs) { glFailed = true; return false; }
+
+          glProg = gl.createProgram();
+          gl.attachShader(glProg, vs);
+          gl.attachShader(glProg, fs);
+          gl.linkProgram(glProg);
+          if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) {
+            glFailed = true; return false;
+          }
+          gl.useProgram(glProg);
+
+          glPosBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, glPosBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+          const aPos = gl.getAttribLocation(glProg, 'aPos');
+          gl.enableVertexAttribArray(aPos);
+          gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+          ['uRes','uTime','uBass','uMid','uTreb','uCol1','uCol2','uMode','uSpec'].forEach(function(n) {
+            uLoc[n] = gl.getUniformLocation(glProg, n);
+          });
+          return true;
+        } catch (e) {
+          glFailed = true;
+          return false;
+        }
+      }
+
+      function hexToVec3(hex) {
+        const clean = String(hex || '').replace('#', '').trim();
+        if (clean.length >= 6) {
+          return [
+            (parseInt(clean.slice(0, 2), 16) || 192) / 255,
+            (parseInt(clean.slice(2, 4), 16) || 132) / 255,
+            (parseInt(clean.slice(4, 6), 16) || 252) / 255
+          ];
+        }
+        return [0.75, 0.52, 0.99];
+      }
+
+      function fillProceduralWave(nowMs) {
+        const t = nowMs * 0.001;
+        const beat = Math.pow(Math.max(0, 1 - ((t * 2.05) % 1) * 3.1), 2.2);
+        const swell = 0.52 + 0.48 * Math.sin(t * 0.48);
+        for (let i = 0; i < N_SAMPLES; i++) {
+          const n = i / N_SAMPLES;
+          const b = Math.sin(n * Math.PI * 6 + t * 11.0) * (36 * beat + 14 * swell);
+          const m = Math.sin(n * Math.PI * 24 + t * 21.0) * (20 * swell + 12 * beat);
+          const tr = Math.sin(n * Math.PI * 76 + t * 55.0) * (9 * beat + 5);
+          waveM[i] = Math.max(0, Math.min(255, Math.round(128 + b + m + tr)));
+        }
+      }
+
+      function computeAudioEnergy() {
+        const reactMult = Math.max(1, parseFloat(kPrefs.reactivity) || 1);
+        let bass = 0, mid = 0, treb = 0;
+        const bins = 24;
+        const step = Math.floor(N_SAMPLES / bins);
+        for (let b = 0; b < bins; b++) {
+          let sum = 0, maxD = 0;
+          const base = b * step;
+          for (let j = 0; j < step; j++) {
+            const v = Math.abs(waveM[base + j] - 128) / 128;
+            const d = j > 0 ? Math.abs(waveM[base + j] - waveM[base + j - 1]) / 128 : 0;
+            sum += v;
+            if (d > maxD) maxD = d;
+          }
+          const e = Math.min(1.4, ((sum / step) * 2.4 + maxD * 0.65) * reactMult);
+          if (b < 6) bass += e;
+          else if (b < 15) mid += e;
+          else treb += e;
+        }
+        sBass = sBass * 0.72 + (bass / 6) * 0.28;
+        sMid = sMid * 0.72 + (mid / 9) * 0.28;
+        sTreb = sTreb * 0.72 + (treb / (bins - 15)) * 0.28;
+      }
+
+      function pickNextSketch(forceDiff) {
+        if (kPrefs.mode === 'fixed') {
+          activeSketchId = kPrefs.sketch || 'kaleidoscope';
+          return;
+        }
+        const pool = KALEIDO_SKETCHES.map(function(s) { return s.id; });
+        let next = pool[Math.floor(Math.random() * pool.length)];
+        if (forceDiff && pool.length > 1 && next === activeSketchId) {
+          next = pool[(pool.indexOf(activeSketchId) + 1) % pool.length];
+        }
+        activeSketchId = next;
+        lastCycleAt = performance.now();
+        renderKaleidoHeaderOnly();
+      }
+
+      function renderKaleidoFrame(now) {
+        rafId = null;
+        if (!kPrefs.enabled || (typeof state !== 'undefined' && state.isStandby) || document.hidden) return;
+        const snap = typeof getCurrentPlaybackSnapshot === 'function' ? getCurrentPlaybackSnapshot() : null;
+        if (!snap || !snap.isPlaying) {
+          layerEl.classList.remove('is-active');
+          return;
+        }
+
+        const frameMs = kPrefs.fps === '60' ? 15 : 32;
+        if (now - lastDrawAt < frameMs) {
+          rafId = requestAnimationFrame(renderKaleidoFrame);
+          return;
+        }
+        lastDrawAt = now;
+
+        if (kPrefs.mode === 'random' && now - lastCycleAt > 25000) {
+          pickNextSketch(true);
+        }
+
+        if (!initWebGL1()) {
+          // Fallback to Simple if WebGL1 is unsupported
+          kPrefs.enabled = false;
+          saveKPrefs();
+          kaleidoSwitch.classList.remove('is-on');
+          const simSwitch = document.getElementById('simple-viz-enabled-switch');
+          if (simSwitch) simSwitch.click();
+          return;
+        }
+
+        const scale = kPrefs.quality === 'low' ? 0.35 : (kPrefs.quality === 'high' ? 0.85 : 0.55);
+        const rectW = kaleidoCanvas.clientWidth || window.innerWidth || 800;
+        const rectH = kaleidoCanvas.clientHeight || window.innerHeight || 480;
+        const targetW = Math.max(180, Math.round(rectW * scale));
+        const targetH = Math.max(110, Math.round(rectH * scale));
+        if (kaleidoCanvas.width !== targetW || kaleidoCanvas.height !== targetH) {
+          kaleidoCanvas.width = targetW;
+          kaleidoCanvas.height = targetH;
+          gl.viewport(0, 0, targetW, targetH);
+        }
+
+        const hasLive = typeof sendspinController !== 'undefined' &&
+          sendspinController.sampleLiveWaveform(waveM, waveL, waveR);
+        if (!hasLive) fillProceduralWave(now);
+        computeAudioEnergy();
+
+        const accentHex = document.documentElement.style.getPropertyValue('--active-accent').trim() || '#c084fc';
+        const c1 = hexToVec3(accentHex);
+        const c2 = [Math.min(1, c1[2] * 0.85 + 0.15), Math.min(1, c1[0] * 0.72 + 0.18), Math.min(1, c1[1] * 0.9 + 0.22)];
+        const skObj = KALEIDO_SKETCHES.find(function(s) { return s.id === activeSketchId; }) || KALEIDO_SKETCHES[0];
+
+        gl.useProgram(glProg);
+        gl.uniform2f(uLoc.uRes, targetW, targetH);
+        gl.uniform1f(uLoc.uTime, now * 0.001);
+        gl.uniform1f(uLoc.uBass, sBass);
+        gl.uniform1f(uLoc.uMid, sMid);
+        gl.uniform1f(uLoc.uTreb, sTreb);
+        gl.uniform3f(uLoc.uCol1, c1[0], c1[1], c1[2]);
+        gl.uniform3f(uLoc.uCol2, c2[0], c2[1], c2[2]);
+        gl.uniform1f(uLoc.uMode, skObj.idx);
+        gl.uniform1f(uLoc.uSpec, kPrefs.colorMode === 'spectrum' ? 1.0 : 0.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        rafId = requestAnimationFrame(renderKaleidoFrame);
+      }
+
+      function startKaleidoLoop() {
+        if (rafId === null) rafId = requestAnimationFrame(renderKaleidoFrame);
+      }
+
+      function stopKaleidoLoop() {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      }
+
+      function getSketchName(id) {
+        const found = KALEIDO_SKETCHES.find(function(s) { return s.id === id; });
+        return found ? found.name : 'Kaleidoscope';
+      }
+
+      function renderKaleidoHeaderOnly() {
+        if (!kPrefs.enabled || !showingLabel) return;
+        const name = getSketchName(activeSketchId);
+        showingLabel.textContent = kPrefs.mode === 'random' ? ('\u27f3 ' + name) : name;
+      }
+
+      function buildKaleidoPills(label, key, opts) {
+        const cur = kPrefs[key];
+        let html = '<div class="simple-opt-row"><span class="simple-opt-label">' + label + '</span><div class="simple-opt-pills">';
+        opts.forEach(function(o) {
+          html += '<button type="button" class="simple-opt-pill' + (cur === o.val ? ' is-selected' : '') + '" data-kopt-key="' + key + '" data-kopt-val="' + o.val + '">' + o.label + '</button>';
+        });
+        html += '</div></div>';
+        return html;
+      }
+
+      function applyKaleidoCanvasFilters() {
+        if (!kPrefs.enabled) return;
+        kaleidoCanvas.style.filter = mdCanvas.style.filter || '';
+        kaleidoCanvas.style.transform = mdCanvas.style.transform || '';
+        const tintEl = document.getElementById('milkdrop-tint');
+        if (tintEl) tintEl.style.backgroundColor = 'transparent';
+      }
+
+      function syncKaleidoUI() {
+        kaleidoSwitch.classList.toggle('is-on', kPrefs.enabled);
+        kaleidoSwitch.setAttribute('aria-checked', String(kPrefs.enabled));
+        kaleidoCanvas.style.display = kPrefs.enabled ? 'block' : 'none';
+        if (kPrefs.enabled) {
+          mdCanvas.style.display = 'none';
+          const simCanvas = document.getElementById('simple-viz-canvas');
+          if (simCanvas) simCanvas.style.display = 'none';
+          applyKaleidoCanvasFilters();
+        }
+        if (!kPrefs.enabled) return;
+
+        if (presetSection) presetSection.style.display = 'flex';
+        if (starBtn) starBtn.style.display = 'none';
+        if (chevron) chevron.classList.toggle('is-open', Boolean(kPrefs.expanded));
+        if (presetList) presetList.style.display = kPrefs.expanded ? 'flex' : 'none';
+        renderKaleidoHeaderOnly();
+        if (!presetList) return;
+
+        const checkSvg = '<svg class="milkdrop-preset-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+        const isRand = kPrefs.mode === 'random';
+        let html = '<button type="button" class="milkdrop-preset-item' + (isRand ? ' is-selected' : '') + '" data-kaleido-val="' + RANDOM_KALEIDO_VAL + '">' +
+          '<span class="milkdrop-preset-item-name">Random sketch</span>' + (isRand ? checkSvg : '') + '</button>';
+        html += '<div class="milkdrop-menu-sep"></div>';
+        KALEIDO_SKETCHES.forEach(function(sk) {
+          const isSel = kPrefs.mode === 'fixed' && kPrefs.sketch === sk.id;
+          html += '<button type="button" class="milkdrop-preset-item' + (isSel ? ' is-selected' : '') + '" data-kaleido-val="' + sk.id + '">' +
+            '<span class="milkdrop-preset-item-name">' + sk.name + '</span>' + (isSel ? checkSvg : '') + '</button>';
+        });
+        html += '<div class="simple-opts-panel" style="margin-top:6px;">';
+        html += buildKaleidoPills('Resolution', 'quality', [{ val: 'low', label: 'Low (Echo)' }, { val: 'med', label: 'Med' }, { val: 'high', label: 'High' }]);
+        html += buildKaleidoPills('FPS Cap', 'fps', [{ val: '30', label: '30 fps' }, { val: '60', label: '60 fps' }]);
+        html += buildKaleidoPills('Reactivity', 'reactivity', [{ val: '1', label: '1x' }, { val: '1.5', label: '1.5x' }, { val: '2', label: '2x' }, { val: '3', label: '3x' }]);
+        html += buildKaleidoPills('Color', 'colorMode', [{ val: 'spectrum', label: 'Spectrum' }, { val: 'reactive', label: 'Reactive' }]);
+        html += '</div>';
+        presetList.innerHTML = html;
+      }
+
+      function syncKaleidoPlayback(snap) {
+        syncKaleidoUI();
+        if (!kPrefs.enabled) {
+          stopKaleidoLoop();
+          return;
+        }
+        const currentSnap = snap || (typeof getCurrentPlaybackSnapshot === 'function' ? getCurrentPlaybackSnapshot() : null);
+        const isPlaying = Boolean(currentSnap && currentSnap.isPlaying) && !(typeof state !== 'undefined' && state.isStandby);
+        if (currentSnap && currentSnap.trackKey && currentSnap.trackKey !== lastTrackKey) {
+          const hadPrev = Boolean(lastTrackKey);
+          lastTrackKey = currentSnap.trackKey;
+          if (hadPrev && isPlaying && kPrefs.mode === 'random') {
+            pickNextSketch(true);
+          }
+        }
+        if (isPlaying) {
+          layerEl.classList.add('is-active');
+          startKaleidoLoop();
+        } else {
+          layerEl.classList.remove('is-active');
+          stopKaleidoLoop();
+        }
+      }
+
+      window.__maDisableKaleidoViz = function() {
+        if (!kPrefs.enabled) return;
+        kPrefs.enabled = false;
+        saveKPrefs();
+        stopKaleidoLoop();
+        kaleidoSwitch.classList.remove('is-on');
+        kaleidoSwitch.setAttribute('aria-checked', 'false');
+        kaleidoCanvas.style.display = 'none';
+      };
+
+      if (typeof milkdropController !== 'undefined') {
+        const origSync = milkdropController.sync;
+        milkdropController.sync = function(snap) {
+          origSync(snap);
+          if (kPrefs.enabled) {
+            syncKaleidoPlayback(snap);
+          } else {
+            kaleidoCanvas.style.display = 'none';
+          }
+        };
+        const origOpen = milkdropController.openModal;
+        milkdropController.openModal = function() {
+          origOpen();
+          syncKaleidoUI();
+        };
+        ['setBlur', 'setOpacity', 'setBrightness'].forEach(function(fnName) {
+          if (typeof milkdropController[fnName] === 'function') {
+            const origFn = milkdropController[fnName];
+            milkdropController[fnName] = function(val, commit) {
+              origFn(val, commit);
+              if (kPrefs.enabled) {
+                if (presetSection) presetSection.style.display = 'flex';
+                applyKaleidoCanvasFilters();
+              }
+            };
+          }
+        });
+      }
+
+      kaleidoSwitch.addEventListener('click', function() {
+        kPrefs.enabled = !kPrefs.enabled;
+        if (kPrefs.enabled) {
+          if (isMilkdropOn() && typeof milkdropController !== 'undefined') {
+            milkdropController.toggleEnabled();
+          }
+          if (typeof window.__maDisableSimpleViz === 'function') {
+            window.__maDisableSimpleViz();
+          }
+        }
+        saveKPrefs();
+        if (!kPrefs.enabled && typeof milkdropController !== 'undefined') {
+          milkdropController.openModal();
+          milkdropController.sync();
+        } else {
+          syncKaleidoPlayback();
+        }
+      });
+
+      if (presetHeader) {
+        presetHeader.addEventListener('click', function(evt) {
+          if (!kPrefs.enabled) return;
+          if (evt.target && evt.target.closest && evt.target.closest('#milkdrop-star-btn')) return;
+          evt.stopImmediatePropagation();
+          kPrefs.expanded = !kPrefs.expanded;
+          saveKPrefs();
+          syncKaleidoUI();
+        }, { capture: true });
+      }
+
+      if (presetList) {
+        presetList.addEventListener('click', function(evt) {
+          if (!kPrefs.enabled) return;
+          const skBtn = evt.target && evt.target.closest ? evt.target.closest('.milkdrop-preset-item[data-kaleido-val]') : null;
+          if (skBtn) {
+            evt.stopImmediatePropagation();
+            const val = skBtn.getAttribute('data-kaleido-val');
+            if (val === RANDOM_KALEIDO_VAL) {
+              kPrefs.mode = 'random';
+              pickNextSketch(true);
+            } else {
+              kPrefs.mode = 'fixed';
+              kPrefs.sketch = val;
+              activeSketchId = val;
+            }
+            saveKPrefs();
+            syncKaleidoUI();
+            return;
+          }
+          const pillBtn = evt.target && evt.target.closest ? evt.target.closest('.simple-opt-pill[data-kopt-key]') : null;
+          if (pillBtn) {
+            evt.stopImmediatePropagation();
+            const k = pillBtn.getAttribute('data-kopt-key');
+            const v = pillBtn.getAttribute('data-kopt-val');
+            if (k && v) {
+              kPrefs[k] = v;
+              saveKPrefs();
+              syncKaleidoUI();
+            }
+          }
+        }, { capture: true });
+      }
+
+      document.addEventListener('visibilitychange', function() {
+        if (kPrefs.enabled) syncKaleidoPlayback();
+      });
+
+      syncKaleidoPlayback();
     })();
 
     let deferredInstallPrompt = null;
