@@ -1949,6 +1949,213 @@ BRIDGE_JS_TEMPLATE = r"""
       }
     })();
 
+    // Shared 3-tier Audio Feed (Sendspin + /milkdrop_visualizer WS Relay + Procedural Fallback)
+    // with true 3-band IIR frequency separation (Bass <180Hz, Mid 180Hz-2.2kHz, Treble >2.2kHz) + 36-band Goertzel Spectrum
+    window.__maSharedAudioFeed = (function() {
+      const N = 1024;
+      const wM = new Uint8Array(N);
+      const wL = new Uint8Array(N);
+      const wR = new Uint8Array(N);
+      let relayWs = null;
+      let relayUrl = '';
+      let relayFrames = [];
+      let relayOffsetUs = null;
+      let lastRelayAt = 0;
+      let pingTimer = null;
+      let clockSamples = [];
+
+      // Precompute 36 log-spaced Goertzel coefficients (assuming ~44.1kHz-48kHz, 4x downsampled to 256 pts -> fs_eff ~11500Hz)
+      const BINS = 36;
+      const DS_STEP = 4;
+      const DS_N = N / DS_STEP; // 256
+      const FS_EFF = 11500;
+      const coeffs = new Float32Array(BINS);
+      for (let b = 0; b < BINS; b++) {
+        const freq = 55 * Math.pow(5200 / 55, b / (BINS - 1));
+        const omega = (2 * Math.PI * freq) / FS_EFF;
+        coeffs[b] = 2 * Math.cos(omega);
+      }
+
+      function nowUs() { return Math.round(performance.now() * 1000); }
+
+      function parseBin(buf) {
+        if (!(buf instanceof ArrayBuffer) || buf.byteLength < 10) return null;
+        const view = new DataView(buf);
+        const ftype = view.getUint8(0);
+        if (ftype !== 22 || buf.byteLength < 9 + N) return null;
+        let ts = 0;
+        try { ts = Number(view.getBigInt64(1, false)); }
+        catch (e) { ts = view.getInt32(1, false) * 4294967296 + view.getUint32(5, false); }
+        return { timestampUs: ts, samples: new Uint8Array(buf, 9, N) };
+      }
+
+      function closeRelay() {
+        if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+        relayUrl = '';
+        relayFrames = [];
+        clockSamples = [];
+        relayOffsetUs = null;
+        if (relayWs) {
+          try {
+            relayWs.onclose = null; relayWs.onerror = null; relayWs.onmessage = null;
+            relayWs.close();
+          } catch (e) {}
+          relayWs = null;
+        }
+      }
+
+      function syncRelay(active) {
+        if (!active || (typeof state !== 'undefined' && (state.isStandby || state.connectionStatus !== 'connected'))) {
+          if (relayWs || relayUrl) closeRelay();
+          return;
+        }
+        const rawHttp = (typeof maClient !== 'undefined' && maClient && (maClient.baseHttpUrl || maClient.reportedServerUrl))
+          || (typeof state !== 'undefined' && state.cachedSettings && state.cachedSettings.localServerUrl)
+          || (typeof getIcueProperty === 'function' ? getIcueProperty('localServerUrl') : '')
+          || '';
+        const pid = (typeof state !== 'undefined' && state.selectedPlayerId) ? state.selectedPlayerId : '';
+        if (!rawHttp || !pid || pid.indexOf('demo_speaker_') === 0) {
+          if (relayWs || relayUrl) closeRelay();
+          return;
+        }
+        const wsBase = String(rawHttp).trim().replace(/^http/i, 'ws').replace(/\/ws\/?$/, '').replace(/\/+$/, '');
+        const desired = wsBase + '/milkdrop_visualizer?player=' + encodeURIComponent(pid);
+        if (desired === relayUrl && relayWs && (relayWs.readyState === 0 || relayWs.readyState === 1)) return;
+        closeRelay();
+        relayUrl = desired;
+        try {
+          const ws = new WebSocket(desired);
+          ws.binaryType = 'arraybuffer';
+          relayWs = ws;
+          const sendPing = function() {
+            if (ws.readyState === 1) {
+              try { ws.send(JSON.stringify({ type: 'client/time', payload: { client_transmitted: nowUs() } })); } catch (e) {}
+            }
+          };
+          ws.onopen = function() {
+            const tok = (typeof maClient !== 'undefined' && maClient && maClient.activeToken)
+              || (typeof state !== 'undefined' && state.sessionToken)
+              || (typeof getIcueProperty === 'function' ? getIcueProperty('accessToken') : '') || '';
+            if (tok) { try { ws.send(JSON.stringify({ type: 'auth', token: tok })); } catch (e) {} }
+            sendPing();
+            if (pingTimer) clearInterval(pingTimer);
+            pingTimer = setInterval(sendPing, 2000);
+          };
+          ws.onmessage = function(evt) {
+            if (typeof evt.data === 'string') {
+              try {
+                const msg = JSON.parse(evt.data);
+                if (msg.type === 'server/time' && msg.payload) {
+                  const t0 = Number(msg.payload.client_transmitted), t1 = Number(msg.payload.server_received), t2 = Number(msg.payload.server_transmitted), t3 = nowUs();
+                  const delay = (t3 - t0) - (t2 - t1), off = ((t1 - t0) + (t2 - t3)) / 2;
+                  if (Number.isFinite(delay) && Number.isFinite(off)) {
+                    clockSamples.push({ delay: delay, off: off });
+                    if (clockSamples.length > 8) clockSamples.shift();
+                    let best = clockSamples[0];
+                    for (let i = 1; i < clockSamples.length; i++) if (clockSamples[i].delay < best.delay) best = clockSamples[i];
+                    relayOffsetUs = Math.round(best.off);
+                  }
+                } else if (msg.type === 'stream/clear' || msg.type === 'stream/end') {
+                  relayFrames = [];
+                }
+              } catch (e) {}
+              return;
+            }
+            const p = parseBin(evt.data);
+            if (p) {
+              relayFrames.push(p);
+              if (relayFrames.length > 90) relayFrames.shift();
+              lastRelayAt = performance.now();
+            }
+          };
+          ws.onclose = function() { if (relayWs === ws) { relayWs = null; relayUrl = ''; } };
+          ws.onerror = function() {};
+        } catch (e) {}
+      }
+
+      function fillProcedural(nowMs) {
+        const t = nowMs * 0.001;
+        const beat = Math.pow(Math.max(0, 1 - ((t * 2.05) % 1) * 3.1), 2.2);
+        const swell = 0.52 + 0.48 * Math.sin(t * 0.48);
+        for (let i = 0; i < N; i++) {
+          const n = i / N;
+          const b = Math.sin(n * Math.PI * 6 + t * 11.0) * (36 * beat + 14 * swell);
+          const mL = Math.sin(n * Math.PI * 24 + t * 21.0) * (20 * swell + 12 * beat);
+          const mR = Math.cos(n * Math.PI * 28 - t * 18.0) * (20 * swell + 12 * beat);
+          const tr = Math.sin(n * Math.PI * 76 + t * 55.0) * (9 * beat + 5);
+          wL[i] = Math.max(0, Math.min(255, Math.round(128 + b + mL + tr)));
+          wR[i] = Math.max(0, Math.min(255, Math.round(128 + b * 0.95 + mR - tr * 0.6)));
+          wM[i] = Math.round((wL[i] + wR[i]) * 0.5);
+        }
+      }
+
+      function sample(nowMs, reactMult, outBars, outPeaks) {
+        const hasSendspin = typeof sendspinController !== 'undefined' && sendspinController.sampleLiveWaveform(wM, wL, wR);
+        if (!hasSendspin) {
+          syncRelay(true);
+          const hasRelay = (nowMs - lastRelayAt <= 450) && relayFrames.length > 0;
+          if (hasRelay) {
+            let chosen = relayFrames[relayFrames.length - 1].samples;
+            if (relayOffsetUs !== null) {
+              const sNow = nowUs() + relayOffsetUs;
+              while (relayFrames.length > 1 && relayFrames[0].timestampUs < sNow - 150000) relayFrames.shift();
+              chosen = relayFrames[0].samples;
+              for (let i = 0; i < relayFrames.length; i++) {
+                if (relayFrames[i].timestampUs <= sNow + 25000) chosen = relayFrames[i].samples;
+                else break;
+              }
+            }
+            wM.set(chosen);
+            wL.set(chosen);
+            wR.set(chosen);
+          } else {
+            fillProcedural(nowMs);
+          }
+        } else {
+          syncRelay(false);
+        }
+
+        // True 3-band IIR separation (Bass <180Hz, Mid 180Hz-2.2kHz, Treble >2.2kHz)
+        let lp1 = 0, lp2 = 0, bSq = 0, mSq = 0, tSq = 0;
+        for (let i = 0; i < N; i++) {
+          const x = (wM[i] - 128) / 128;
+          lp1 = lp1 * 0.92 + x * 0.08;
+          const hp1 = x - lp1;
+          lp2 = lp2 * 0.72 + hp1 * 0.28;
+          const tr = hp1 - lp2;
+          bSq += lp1 * lp1;
+          mSq += lp2 * lp2;
+          tSq += tr * tr;
+        }
+        const bass = Math.min(1.5, Math.sqrt(bSq / N) * 3.8 * reactMult);
+        const mid = Math.min(1.5, Math.sqrt(mSq / N) * 4.2 * reactMult);
+        const treb = Math.min(1.5, Math.sqrt(tSq / N) * 5.0 * reactMult);
+
+        if (outBars) {
+          for (let b = 0; b < BINS; b++) {
+            const c = coeffs[b];
+            let q0 = 0, q1 = 0, q2 = 0;
+            for (let i = 0; i < N; i += DS_STEP) {
+              const x = (wM[i] - 128) / 128;
+              q0 = c * q1 - q2 + x;
+              q2 = q1;
+              q1 = q0;
+            }
+            const mag = Math.sqrt(Math.max(0, q1 * q1 + q2 * q2 - q1 * q2 * c)) / (DS_N * 0.32);
+            const val = Math.min(1, mag * reactMult);
+            outBars[b] = outBars[b] * 0.68 + val * 0.32;
+            if (outPeaks) {
+              if (outBars[b] > outPeaks[b]) outPeaks[b] = outBars[b];
+              else outPeaks[b] = Math.max(0, outPeaks[b] - 0.012);
+            }
+          }
+        }
+        return { waveM: wM, waveL: wL, waveR: wR, bass: bass, mid: mid, treb: treb };
+      }
+
+      return { sample: sample, stop: function() { syncRelay(false); } };
+    })();
+
     // Lightweight Canvas 2D "Simple" Visualizer (Echo Show 5/8 & low-GPU friendly alternative to MilkDrop)
     (function setupSimpleVisualizer() {
       const modal = document.getElementById('milkdrop-modal');
@@ -2580,12 +2787,14 @@ BRIDGE_JS_TEMPLATE = r"""
         if (!simpleCtx) simpleCtx = simpleCanvas.getContext('2d');
         if (!simpleCtx) return;
 
-        const hasLive = typeof sendspinController !== 'undefined' &&
-          sendspinController.sampleLiveWaveform(waveM, waveL, waveR);
-        if (!hasLive) {
-          fillProceduralWave(now);
-        }
-        analyzeWaveform();
+        const reactMult = Math.max(1, parseFloat(simplePrefs.reactivity) || 1);
+        const feed = window.__maSharedAudioFeed.sample(now, reactMult, bars, peaks);
+        waveM.set(feed.waveM);
+        waveL.set(feed.waveL);
+        waveR.set(feed.waveR);
+        smoothBass = smoothBass * 0.65 + feed.bass * 0.35;
+        smoothMid = smoothMid * 0.65 + feed.mid * 0.35;
+        smoothTreb = smoothTreb * 0.65 + feed.treb * 0.35;
 
         simpleCtx.clearRect(0, 0, targetW, targetH);
         const pal = getReactivePalette();
@@ -3229,10 +3438,11 @@ BRIDGE_JS_TEMPLATE = r"""
           gl.viewport(0, 0, targetW, targetH);
         }
 
-        const hasLive = typeof sendspinController !== 'undefined' &&
-          sendspinController.sampleLiveWaveform(waveM, waveL, waveR);
-        if (!hasLive) fillProceduralWave(now);
-        computeAudioEnergy();
+        const reactMult = Math.max(1, parseFloat(kPrefs.reactivity) || 1);
+        const feed = window.__maSharedAudioFeed.sample(now, reactMult, null, null);
+        sBass = sBass * 0.58 + feed.bass * 0.42;
+        sMid = sMid * 0.58 + feed.mid * 0.42;
+        sTreb = sTreb * 0.58 + feed.treb * 0.42;
 
         const accentHex = document.documentElement.style.getPropertyValue('--active-accent').trim() || '#c084fc';
         const c1 = hexToVec3(accentHex);
