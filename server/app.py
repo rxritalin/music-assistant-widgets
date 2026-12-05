@@ -1251,6 +1251,19 @@ BRIDGE_JS_TEMPLATE = r"""
         width: calc(var(--ma-canvas-w) * 0.84) !important;
         max-width: calc(var(--ma-canvas-w) * 0.88) !important;
       }
+      html[data-ma-fit="framed"] .milkdrop-menu-card,
+      html[data-ma-fit="framed"] .modal-card {
+        max-height: calc(var(--ma-canvas-h) * 0.88) !important;
+        max-width: calc(var(--ma-canvas-w) * 0.90) !important;
+      }
+      html[data-ma-fit="framed"] #speaker-modal-list {
+        min-height: 0 !important;
+        max-height: calc(var(--ma-canvas-h) * 0.54) !important;
+      }
+      html[data-ma-fit="framed"] #milkdrop-preset-list {
+        min-height: 0 !important;
+        max-height: calc(var(--ma-canvas-h) * 0.44) !important;
+      }
 
       /* -------------------------------------------------------------------
          6. SIMPLE VISUALIZER UI & BACKGROUND ART OVERRIDE
@@ -1975,7 +1988,7 @@ BRIDGE_JS_TEMPLATE = r"""
       simpleCanvas.style.display = 'none';
       mdStack.appendChild(simpleCanvas);
 
-      const SIMPLE_STORAGE_KEY = 'ma_simple_viz_v1:' + widgetName + ':' + profileId;
+      const SIMPLE_STORAGE_KEY = 'ma_simple_viz_v1:' + widgetFolder + ':' + activeProfileId;
       const SIMPLE_EFFECTS = [
         { id: 'aura', shortName: 'Aura', name: 'Ambient Aura' },
         { id: 'spectrum', shortName: 'Bars', name: 'Spectrum Bars' },
