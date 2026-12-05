@@ -1995,8 +1995,10 @@ BRIDGE_JS_TEMPLATE = r"""
         relayFrames = [];
         clockSamples = [];
         relayOffsetUs = null;
+        lastRelayAt = 0;
         if (relayWs) {
           try {
+            if (relayWs.readyState === 1) relayWs.send(JSON.stringify({ type: 'client/goodbye', payload: { reason: 'user_request' } }));
             relayWs.onclose = null; relayWs.onerror = null; relayWs.onmessage = null;
             relayWs.close();
           } catch (e) {}
@@ -2027,25 +2029,38 @@ BRIDGE_JS_TEMPLATE = r"""
           const ws = new WebSocket(desired);
           ws.binaryType = 'arraybuffer';
           relayWs = ws;
-          const sendPing = function() {
-            if (ws.readyState === 1) {
-              try { ws.send(JSON.stringify({ type: 'client/time', payload: { client_transmitted: nowUs() } })); } catch (e) {}
-            }
+          const startTimeSync = function() {
+            if (pingTimer) clearInterval(pingTimer);
+            let burst = 0;
+            const sendPing = function() {
+              if (ws.readyState === 1) {
+                try { ws.send(JSON.stringify({ type: 'client/time', payload: { client_transmitted: nowUs() } })); } catch (e) {}
+              }
+            };
+            sendPing();
+            pingTimer = setInterval(function() {
+              sendPing();
+              burst++;
+              if (burst >= 8 && pingTimer) {
+                clearInterval(pingTimer);
+                pingTimer = setInterval(sendPing, 5000);
+              }
+            }, 250);
           };
           ws.onopen = function() {
             const tok = (typeof maClient !== 'undefined' && maClient && maClient.activeToken)
               || (typeof state !== 'undefined' && state.sessionToken)
               || (typeof getIcueProperty === 'function' ? getIcueProperty('accessToken') : '') || '';
             if (tok) { try { ws.send(JSON.stringify({ type: 'auth', token: tok })); } catch (e) {} }
-            sendPing();
-            if (pingTimer) clearInterval(pingTimer);
-            pingTimer = setInterval(sendPing, 2000);
+            startTimeSync();
           };
           ws.onmessage = function(evt) {
             if (typeof evt.data === 'string') {
               try {
                 const msg = JSON.parse(evt.data);
-                if (msg.type === 'server/time' && msg.payload) {
+                if (msg.type === 'auth_ok') {
+                  startTimeSync();
+                } else if (msg.type === 'server/time' && msg.payload) {
                   const t0 = Number(msg.payload.client_transmitted), t1 = Number(msg.payload.server_received), t2 = Number(msg.payload.server_transmitted), t3 = nowUs();
                   const delay = (t3 - t0) - (t2 - t1), off = ((t1 - t0) + (t2 - t3)) / 2;
                   if (Number.isFinite(delay) && Number.isFinite(off)) {
