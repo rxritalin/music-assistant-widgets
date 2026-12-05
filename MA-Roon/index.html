@@ -128,8 +128,14 @@
         filter 0.55s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .media-card-column {
+      height: var(--card-size);
       align-items: flex-start;
       justify-content: flex-start;
+    }
+    @media (orientation: portrait) {
+      .media-card-column {
+        width: var(--card-size);
+      }
     }
     .flip-scene {
       transform-origin: top left;
@@ -214,8 +220,112 @@
       opacity: 1;
       pointer-events: auto;
     }
-    .widget-root.milkdrop-focus-full:has(#milkdrop-layer:not(.is-active)) .ambient-art-layer {
+    .widget-root.milkdrop-focus-full:has(#milkdrop-layer:not(.is-active)) .ambient-art-layer,
+    .widget-root.milkdrop-focus-full.simple-viz-active .ambient-art-layer {
       filter: blur(5px) saturate(1.2);
+    }
+    .widget-root.simple-hide-bg-art .ambient-art-layer,
+    .widget-root.simple-hide-bg-art .ambient-scrim,
+    .widget-root.simple-hide-bg-art .milkdrop-tint {
+      opacity: 0 !important;
+    }
+    .widget-root.simple-hide-bg-art .main-glass {
+      background-color: var(--simple-bg-color, #0e0816) !important;
+    }
+    .simple-effect-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      width: 100%;
+    }
+    .simple-effect-btn {
+      padding: 7px 4px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: transparent;
+      color: var(--menu-text-color, #f8fafc);
+      font-size: max(11px, calc(var(--layout-unit) * 1.9));
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    }
+    .simple-effect-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+    .simple-effect-btn.is-selected {
+      background: var(--active-accent, #c084fc);
+      border-color: var(--active-accent, #c084fc);
+      color: #0e0816;
+      font-weight: 700;
+    }
+    .simple-random-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 0;
+    }
+    .simple-random-label {
+      font-size: max(11px, calc(var(--layout-unit) * 1.9));
+      color: var(--menu-text-color, #f8fafc);
+      opacity: 0.86;
+      font-weight: 600;
+    }
+    .simple-opts-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .simple-opt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .simple-opt-label {
+      font-size: max(11px, calc(var(--layout-unit) * 1.85));
+      color: var(--menu-text-color, #f8fafc);
+      opacity: 0.85;
+      font-weight: 600;
+    }
+    .simple-opt-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      justify-content: flex-end;
+    }
+    .simple-opt-pill {
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: transparent;
+      color: var(--menu-text-color, #f8fafc);
+      font-size: max(10px, calc(var(--layout-unit) * 1.65));
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    .simple-opt-pill.is-selected {
+      background: var(--active-accent, #c084fc);
+      border-color: var(--active-accent, #c084fc);
+      color: #0e0816;
+      font-weight: 700;
+    }
+    .simple-color-input {
+      width: 28px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
     }
     .widget-root.milkdrop-focus-mini .hamburger-btn,
     .widget-root.milkdrop-focus-full .hamburger-btn {
@@ -3086,6 +3196,796 @@
         syncPrefsFromServerUser: syncPrefsFromServerUser,
         nextPreset: () => applyTargetPreset(1.8, true)
       };
+    })();
+
+    // Shared 3-tier Audio Feed + True 3-Band IIR + 36-Band Goertzel Spectrum
+    window.__maSharedAudioFeed = (function() {
+      const N = 1024;
+      const wM = new Uint8Array(N);
+      const wL = new Uint8Array(N);
+      const wR = new Uint8Array(N);
+      let relayWs = null;
+      let relayUrl = '';
+      let relayFrames = [];
+      let relayOffsetUs = null;
+      let lastRelayAt = 0;
+      let pingTimer = null;
+      let clockSamples = [];
+
+      const BINS = 36;
+      const DS_STEP = 4;
+      const DS_N = N / DS_STEP;
+      const FS_EFF = 11500;
+      const coeffs = new Float32Array(BINS);
+      for (let b = 0; b < BINS; b++) {
+        const freq = 55 * Math.pow(5200 / 55, b / (BINS - 1));
+        coeffs[b] = 2 * Math.cos((2 * Math.PI * freq) / FS_EFF);
+      }
+
+      function nowUs() { return Math.round(performance.now() * 1000); }
+
+      function parseBin(buf) {
+        if (!(buf instanceof ArrayBuffer) || buf.byteLength < 10) return null;
+        const view = new DataView(buf);
+        if (view.getUint8(0) !== 22 || buf.byteLength < 9 + N) return null;
+        let ts = 0;
+        try { ts = Number(view.getBigInt64(1, false)); }
+        catch (e) { ts = view.getInt32(1, false) * 4294967296 + view.getUint32(5, false); }
+        return { timestampUs: ts, samples: new Uint8Array(buf, 9, N) };
+      }
+
+      function closeRelay() {
+        if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+        relayUrl = '';
+        relayFrames = [];
+        clockSamples = [];
+        relayOffsetUs = null;
+        if (relayWs) {
+          try { relayWs.onclose = null; relayWs.onerror = null; relayWs.onmessage = null; relayWs.close(); } catch (e) {}
+          relayWs = null;
+        }
+      }
+
+      function syncRelay(active) {
+        if (!active || state.isStandby || state.connectionStatus !== 'connected') {
+          if (relayWs || relayUrl) closeRelay();
+          return;
+        }
+        const rawHttp = (maClient && (maClient.baseHttpUrl || maClient.reportedServerUrl))
+          || state.cachedSettings.localServerUrl || getIcueProperty('localServerUrl') || '';
+        const pid = state.selectedPlayerId || '';
+        if (!rawHttp || !pid || pid.indexOf('demo_speaker_') === 0) {
+          if (relayWs || relayUrl) closeRelay();
+          return;
+        }
+        const wsBase = String(rawHttp).trim().replace(/^http/i, 'ws').replace(/\/ws\/?$/, '').replace(/\/+$/, '');
+        const desired = `${wsBase}/milkdrop_visualizer?player=${encodeURIComponent(pid)}`;
+        if (desired === relayUrl && relayWs && (relayWs.readyState === 0 || relayWs.readyState === 1)) return;
+        closeRelay();
+        relayUrl = desired;
+        try {
+          const ws = new WebSocket(desired);
+          ws.binaryType = 'arraybuffer';
+          relayWs = ws;
+          const sendPing = () => {
+            if (ws.readyState === 1) {
+              try { ws.send(JSON.stringify({ type: 'client/time', payload: { client_transmitted: nowUs() } })); } catch (e) {}
+            }
+          };
+          ws.onopen = () => {
+            const tok = (maClient && maClient.activeToken) || state.sessionToken || getIcueProperty('accessToken') || '';
+            if (tok) { try { ws.send(JSON.stringify({ type: 'auth', token: tok })); } catch (e) {} }
+            sendPing();
+            if (pingTimer) clearInterval(pingTimer);
+            pingTimer = setInterval(sendPing, 2000);
+          };
+          ws.onmessage = (evt) => {
+            if (typeof evt.data === 'string') {
+              try {
+                const msg = JSON.parse(evt.data);
+                if (msg.type === 'server/time' && msg.payload) {
+                  const t0 = Number(msg.payload.client_transmitted), t1 = Number(msg.payload.server_received), t2 = Number(msg.payload.server_transmitted), t3 = nowUs();
+                  const delay = (t3 - t0) - (t2 - t1), off = ((t1 - t0) + (t2 - t3)) / 2;
+                  if (Number.isFinite(delay) && Number.isFinite(off)) {
+                    clockSamples.push({ delay, off });
+                    if (clockSamples.length > 8) clockSamples.shift();
+                    let best = clockSamples[0];
+                    for (let i = 1; i < clockSamples.length; i++) if (clockSamples[i].delay < best.delay) best = clockSamples[i];
+                    relayOffsetUs = Math.round(best.off);
+                  }
+                } else if (msg.type === 'stream/clear' || msg.type === 'stream/end') {
+                  relayFrames = [];
+                }
+              } catch (e) {}
+              return;
+            }
+            const p = parseBin(evt.data);
+            if (p) {
+              relayFrames.push(p);
+              if (relayFrames.length > 90) relayFrames.shift();
+              lastRelayAt = performance.now();
+            }
+          };
+          ws.onclose = () => { if (relayWs === ws) { relayWs = null; relayUrl = ''; } };
+          ws.onerror = () => {};
+        } catch (e) {}
+      }
+
+      function fillProcedural(nowMs) {
+        const t = nowMs * 0.001;
+        const beat = Math.pow(Math.max(0, 1 - ((t * 2.05) % 1) * 3.1), 2.2);
+        const swell = 0.52 + 0.48 * Math.sin(t * 0.48);
+        for (let i = 0; i < N; i++) {
+          const n = i / N;
+          const b = Math.sin(n * Math.PI * 6 + t * 11.0) * (36 * beat + 14 * swell);
+          const mL = Math.sin(n * Math.PI * 24 + t * 21.0) * (20 * swell + 12 * beat);
+          const mR = Math.cos(n * Math.PI * 28 - t * 18.0) * (20 * swell + 12 * beat);
+          const tr = Math.sin(n * Math.PI * 76 + t * 55.0) * (9 * beat + 5);
+          wL[i] = Math.max(0, Math.min(255, Math.round(128 + b + mL + tr)));
+          wR[i] = Math.max(0, Math.min(255, Math.round(128 + b * 0.95 + mR - tr * 0.6)));
+          wM[i] = Math.round((wL[i] + wR[i]) * 0.5);
+        }
+      }
+
+      function sample(nowMs, reactMult, outBars, outPeaks) {
+        const hasSendspin = typeof sendspinController !== 'undefined' && sendspinController.sampleLiveWaveform(wM, wL, wR);
+        if (!hasSendspin) {
+          syncRelay(true);
+          const hasRelay = (nowMs - lastRelayAt <= 450) && relayFrames.length > 0;
+          if (hasRelay) {
+            let chosen = relayFrames[relayFrames.length - 1].samples;
+            if (relayOffsetUs !== null) {
+              const sNow = nowUs() + relayOffsetUs;
+              while (relayFrames.length > 1 && relayFrames[0].timestampUs < sNow - 150000) relayFrames.shift();
+              chosen = relayFrames[0].samples;
+              for (let i = 0; i < relayFrames.length; i++) {
+                if (relayFrames[i].timestampUs <= sNow + 25000) chosen = relayFrames[i].samples;
+                else break;
+              }
+            }
+            wM.set(chosen);
+            wL.set(chosen);
+            wR.set(chosen);
+          } else {
+            fillProcedural(nowMs);
+          }
+        } else {
+          syncRelay(false);
+        }
+
+        let lp1 = 0, lp2 = 0, bSq = 0, mSq = 0, tSq = 0;
+        for (let i = 0; i < N; i++) {
+          const x = (wM[i] - 128) / 128;
+          lp1 = lp1 * 0.92 + x * 0.08;
+          const hp1 = x - lp1;
+          lp2 = lp2 * 0.72 + hp1 * 0.28;
+          const tr = hp1 - lp2;
+          bSq += lp1 * lp1;
+          mSq += lp2 * lp2;
+          tSq += tr * tr;
+        }
+        const bass = Math.min(1.5, Math.sqrt(bSq / N) * 3.8 * reactMult);
+        const mid = Math.min(1.5, Math.sqrt(mSq / N) * 4.2 * reactMult);
+        const treb = Math.min(1.5, Math.sqrt(tSq / N) * 5.0 * reactMult);
+
+        if (outBars) {
+          for (let b = 0; b < BINS; b++) {
+            const c = coeffs[b];
+            let q0 = 0, q1 = 0, q2 = 0;
+            for (let i = 0; i < N; i += DS_STEP) {
+              const x = (wM[i] - 128) / 128;
+              q0 = c * q1 - q2 + x;
+              q2 = q1;
+              q1 = q0;
+            }
+            const mag = Math.sqrt(Math.max(0, q1 * q1 + q2 * q2 - q1 * q2 * c)) / (DS_N * 0.32);
+            const val = Math.min(1, mag * reactMult);
+            outBars[b] = outBars[b] * 0.68 + val * 0.32;
+            if (outPeaks) {
+              if (outBars[b] > outPeaks[b]) outPeaks[b] = outBars[b];
+              else outPeaks[b] = Math.max(0, outPeaks[b] - 0.012);
+            }
+          }
+        }
+        return { waveM: wM, waveL: wL, waveR: wR, bass, mid, treb };
+      }
+
+      return { sample, stop: () => syncRelay(false) };
+    })();
+
+    // Lightweight Canvas 2D "Simple" Visualizer
+    (function setupSimpleVisualizer() {
+      const modal = document.getElementById('milkdrop-modal');
+      const mdSwitch = document.getElementById('milkdrop-enabled-switch');
+      const mdRow = mdSwitch ? mdSwitch.closest('.milkdrop-menu-row') : null;
+      const mdStack = document.querySelector('#milkdrop-layer .milkdrop-stack');
+      const mdCanvas = document.getElementById('milkdrop-canvas');
+      const layerEl = document.getElementById('milkdrop-layer');
+      const presetSection = document.getElementById('milkdrop-preset-section');
+      const presetHeader = document.getElementById('milkdrop-preset-header');
+      const presetList = document.getElementById('milkdrop-preset-list');
+      const showingLabel = document.getElementById('milkdrop-showing-label');
+      const starBtn = document.getElementById('milkdrop-star-btn');
+      const chevron = document.getElementById('milkdrop-chevron');
+      if (!modal || !mdSwitch || !mdRow || !mdStack || !mdCanvas || !layerEl) return;
+
+      const mdLabel = mdRow.querySelector('.milkdrop-menu-label');
+      if (mdLabel) mdLabel.textContent = 'Enable Milkdrop';
+
+      const simpleRow = document.createElement('div');
+      simpleRow.className = 'milkdrop-menu-row';
+      simpleRow.id = 'simple-viz-row';
+      simpleRow.innerHTML = `
+        <svg id="simple-viz-icon" class="milkdrop-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12h3l2-5 3 10 3-14 3 12 2-3h4"></path>
+        </svg>
+        <span class="milkdrop-menu-label">Enable Simple</span>
+        <button id="simple-viz-enabled-switch" class="milkdrop-switch" type="button" role="switch" aria-checked="false" aria-label="Toggle Simple Visualizer">
+          <span class="milkdrop-switch-thumb"></span>
+        </button>
+      `;
+      mdRow.insertAdjacentElement('afterend', simpleRow);
+      const simpleSwitch = document.getElementById('simple-viz-enabled-switch');
+
+      const simpleCanvas = document.createElement('canvas');
+      simpleCanvas.id = 'simple-viz-canvas';
+      simpleCanvas.className = 'milkdrop-canvas';
+      simpleCanvas.style.display = 'none';
+      mdStack.appendChild(simpleCanvas);
+
+      const STORAGE_KEY = 'ma_icue_simple_viz_v1';
+      const EFFECTS = [
+        { id: 'aura', shortName: 'Aura', name: 'Ambient Aura' },
+        { id: 'spectrum', shortName: 'Bars', name: 'Spectrum Bars' },
+        { id: 'waveform', shortName: 'Wave', name: 'Stereo Waveform' },
+        { id: 'radial', shortName: 'Pulse', name: 'Radial Pulse' }
+      ];
+
+      let simplePrefs = {
+        enabled: false, mode: 'fixed', effect: 'spectrum', expanded: true,
+        reactivity: '1', showBgArt: true, bgColor: '#0e0816',
+        spectrumLayout: 'bottom', spectrumStyle: 'pills', spectrumColor: 'reactive', spectrumCustomColor: '#c084fc',
+        auraStyle: 'blobs', auraSpeed: 'normal', auraColor: 'reactive', auraCustomColor: '#c084fc',
+        waveLayout: 'dual', waveStyle: 'line', waveColor: 'reactive', waveCustomColor: '#c084fc',
+        radialStyle: 'rays', radialDensity: 'med', radialColor: 'reactive', radialCustomColor: '#c084fc'
+      };
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            Object.keys(simplePrefs).forEach((k) => { if (k in parsed && typeof parsed[k] === typeof simplePrefs[k]) simplePrefs[k] = parsed[k]; });
+          }
+        }
+      } catch (e) {}
+
+      const savePrefs = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(simplePrefs)); } catch (e) {} };
+      const isMilkdropOn = () => mdSwitch.classList.contains('is-on');
+
+      let activeEffectId = simplePrefs.effect || 'spectrum';
+      let lastCycleAt = performance.now(), lastTrackKey = '', rafId = null, lastDrawAt = 0;
+      const waveM = new Uint8Array(1024), waveL = new Uint8Array(1024), waveR = new Uint8Array(1024);
+      const bars = new Float32Array(36), peaks = new Float32Array(36);
+      let smoothBass = 0, smoothMid = 0, smoothTreb = 0, simpleCtx = null;
+
+      function parseRgb(s) {
+        const str = String(s || '').trim();
+        if (!str) return null;
+        if (str[0] === '#') {
+          const c = str.slice(1);
+          if (c.length === 3) return [parseInt(c[0]+c[0],16)||0, parseInt(c[1]+c[1],16)||0, parseInt(c[2]+c[2],16)||0];
+          if (c.length >= 6) return [parseInt(c.slice(0,2),16)||0, parseInt(c.slice(2,4),16)||0, parseInt(c.slice(4,6),16)||0];
+        }
+        const m = str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        return m ? [parseInt(m[1],10), parseInt(m[2],10), parseInt(m[3],10)] : null;
+      }
+      function hsl(h, s, l) {
+        const c = (1 - Math.abs(2*l - 1)) * s, x = c * (1 - Math.abs(((h/60)%2) - 1)), m = l - c*0.5;
+        let r=0,g=0,b=0;
+        if (h<60){r=c;g=x;} else if (h<120){r=x;g=c;} else if (h<180){g=c;b=x;} else if (h<240){g=x;b=c;} else if (h<300){r=x;b=c;} else {r=c;b=x;}
+        return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+      }
+      function getPal() {
+        const rs = document.documentElement.style;
+        const acc = parseRgb(rs.getPropertyValue('--active-accent')) || [192,132,252];
+        const bg = simplePrefs.showBgArt ? (parseRgb(rs.getPropertyValue('--bg-color')) || [18,9,28]) : (parseRgb(simplePrefs.bgColor) || [14,8,22]);
+        const lum = (0.299*bg[0] + 0.587*bg[1] + 0.114*bg[2]) / 255;
+        const p = lum > 0.58 ? acc.map(v => Math.max(12, Math.round(v*0.35))) : (lum < 0.12 ? acc.map(v => Math.min(255, Math.round(v*0.55 + 115))) : acc);
+        return { primary: p, secondary: [Math.min(255, Math.round(p[2]*0.85+25)), Math.min(255, Math.round(p[0]*0.72+35)), Math.min(255, Math.round(p[1]*0.9+45))] };
+      }
+      function colFor(mode, hex, idx, total, t, pal) {
+        if (mode === 'rainbow' || mode === 'neon') return hsl(((idx / Math.max(1, total)) * 320 + t * 55) % 360, 0.92, mode === 'neon' ? 0.62 : 0.56);
+        if (mode === 'custom') return parseRgb(hex) || [192,132,252];
+        return idx % 2 === 0 ? pal.primary : pal.secondary;
+      }
+      function railMetrics(w, h) {
+        const rail = document.querySelector('#progress-hitbox .progress-rail');
+        const root = document.querySelector('.widget-root');
+        if (rail && !(root && root.classList.contains('milkdrop-focus-full'))) {
+          const cr = simpleCanvas.getBoundingClientRect(), rr = rail.getBoundingClientRect();
+          if (cr.width > 10 && cr.height > 10 && rr.width > 20) {
+            return { startX: ((rr.left - cr.left) / cr.width) * w, width: (rr.width / cr.width) * w, baseY: ((rr.top - cr.top) / cr.height) * h };
+          }
+        }
+        return { startX: w * 0.06, width: w * 0.88, baseY: h * 0.90 };
+      }
+
+      function pickNext(forceDiff) {
+        if (simplePrefs.mode === 'fixed') { activeEffectId = simplePrefs.effect || 'spectrum'; return; }
+        const pool = EFFECTS.map(e => e.id);
+        let next = pool[Math.floor(Math.random() * pool.length)];
+        if (forceDiff && pool.length > 1 && next === activeEffectId) next = pool[(pool.indexOf(activeEffectId) + 1) % pool.length];
+        activeEffectId = next;
+        lastCycleAt = performance.now();
+        renderHeader();
+      }
+
+      function drawAura(ctx, w, h, t, pal) {
+        const spd = simplePrefs.auraSpeed === 'slow' ? 0.5 : (simplePrefs.auraSpeed === 'fast' ? 1.75 : 1.0), st = t * spd, cm = simplePrefs.auraColor;
+        const c1 = cm === 'rainbow' ? hsl((st*32)%360,0.85,0.56) : (cm === 'custom' ? (parseRgb(simplePrefs.auraCustomColor)||pal.primary) : pal.primary);
+        const c2 = cm === 'rainbow' ? hsl((st*32+120)%360,0.85,0.56) : (cm === 'custom' ? c1 : pal.secondary);
+        ctx.globalCompositeOperation = 'lighter';
+        if (simplePrefs.auraStyle === 'aurora') {
+          [{ y: 0.35 + Math.sin(st*0.4)*0.12, hf: 0.34 + smoothBass*0.18, c: c1 }, { y: 0.55 + Math.cos(st*0.35)*0.12, hf: 0.30 + smoothMid*0.16, c: c2 }].forEach(b => {
+            const cy = b.y*h, bh = h*b.hf, g = ctx.createLinearGradient(0, cy-bh, 0, cy+bh);
+            g.addColorStop(0, `rgba(${b.c[0]},${b.c[1]},${b.c[2]},0)`); g.addColorStop(0.5, `rgba(${b.c[0]},${b.c[1]},${b.c[2]},0.44)`); g.addColorStop(1, `rgba(${b.c[0]},${b.c[1]},${b.c[2]},0)`);
+            ctx.fillStyle = g; ctx.fillRect(0, cy-bh, w, bh*2);
+          });
+        } else {
+          [{ x:0.28+Math.sin(st*0.41)*0.16, y:0.38+Math.cos(st*0.33)*0.16, r:0.42+smoothBass*0.22, c:c1, a:0.46+smoothBass*0.26 },
+           { x:0.72+Math.cos(st*0.37)*0.15, y:0.58+Math.sin(st*0.45)*0.16, r:0.40+smoothMid*0.20, c:c2, a:0.42+smoothMid*0.24 },
+           { x:0.50+Math.sin(st*0.52+1.5)*0.2, y:0.48+Math.cos(st*0.29)*0.18, r:0.34+smoothTreb*0.18, c:c1, a:0.30+smoothTreb*0.22 }].forEach(b => {
+            const cx=b.x*w, cy=b.y*h, rad=Math.min(w,h)*b.r, g=ctx.createRadialGradient(cx,cy,0,cx,cy,rad);
+            g.addColorStop(0, `rgba(${b.c[0]},${b.c[1]},${b.c[2]},${Math.min(0.85,b.a).toFixed(3)})`); g.addColorStop(1, `rgba(${b.c[0]},${b.c[1]},${b.c[2]},0)`);
+            ctx.fillStyle=g; ctx.beginPath(); ctx.arc(cx,cy,rad,0,Math.PI*2); ctx.fill();
+          });
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+
+      function drawSpectrum(ctx, w, h, t, pal) {
+        const count = bars.length, isBot = simplePrefs.spectrumLayout === 'bottom', style = simplePrefs.spectrumStyle || 'pills', cm = simplePrefs.spectrumColor || 'reactive', neon = cm === 'neon';
+        const m = isBot ? railMetrics(w, h) : { startX: w*0.06, width: w*0.88, baseY: h*0.50 };
+        const slotW = m.width / count, barW = Math.max(3, slotW * 0.62), maxH = isBot ? Math.max(40, m.baseY*0.42) : h*0.36, cy = m.baseY;
+        for (let i = 0; i < count; i++) {
+          const bh = Math.max(0.04, bars[i]) * maxH, x = m.startX + i*slotW + (slotW-barW)*0.5;
+          const col = colFor(cm, simplePrefs.spectrumCustomColor, i, count, t, pal), cs = `rgb(${col[0]},${col[1]},${col[2]})`, gs = `rgba(${col[0]},${col[1]},${col[2]},0.28)`;
+          const yTop = cy - bh, th = isBot ? bh : bh*2;
+          if (style === 'solid' || style === 'pills') {
+            const rad = style === 'pills' ? Math.min(barW*0.5, th*0.5) : 0;
+            if (neon) { ctx.fillStyle = gs; ctx.beginPath(); ctx.roundRect(x-2, yTop-2, barW+4, th+4, rad+2); ctx.fill(); }
+            ctx.fillStyle = cs; ctx.beginPath(); ctx.roundRect(x, yTop, barW, th, rad); ctx.fill();
+            if (neon) { ctx.strokeStyle = 'rgba(255,255,255,0.72)'; ctx.lineWidth = 1.2; ctx.stroke(); }
+          } else if (style === 'dots') {
+            const r = Math.max(1.8, barW*0.42), sy = r*2.6, steps = Math.max(1, Math.floor(bh/sy));
+            for (let s = 0; s < steps; s++) {
+              const yu = cy - s*sy - r;
+              if (neon) { ctx.fillStyle = gs; ctx.beginPath(); ctx.arc(x+barW*0.5, yu, r+2, 0, Math.PI*2); ctx.fill(); }
+              ctx.fillStyle = cs; ctx.beginPath(); ctx.arc(x+barW*0.5, yu, r, 0, Math.PI*2); ctx.fill();
+              if (!isBot && s > 0) { ctx.beginPath(); ctx.arc(x+barW*0.5, cy+s*sy+r, r, 0, Math.PI*2); ctx.fill(); }
+            }
+          } else {
+            const sh = style === 'squares' ? barW : Math.max(3, barW*0.45), gy = Math.max(2, sh*0.35), sy = sh+gy, steps = Math.max(1, Math.floor(bh/sy));
+            for (let s = 0; s < steps; s++) {
+              const yu = cy - (s+1)*sy + gy;
+              if (neon) { ctx.fillStyle = gs; ctx.fillRect(x-1.5, yu-1.5, barW+3, sh+3); }
+              ctx.fillStyle = cs; ctx.fillRect(x, yu, barW, sh);
+              if (!isBot) ctx.fillRect(x, cy + s*sy, barW, sh);
+            }
+          }
+        }
+      }
+
+      function drawWaveform(ctx, w, h, t, pal) {
+        const lay = simplePrefs.waveLayout || 'dual', style = simplePrefs.waveStyle || 'line', cm = simplePrefs.waveColor || 'reactive', neon = style === 'neon' || cm === 'neon';
+        const crgb = parseRgb(simplePrefs.waveCustomColor) || pal.primary;
+        const c1 = (cm === 'rainbow' || cm === 'neon') ? hsl((t*48)%360,0.9,0.6) : (cm === 'custom' ? crgb : pal.primary);
+        const c2 = (cm === 'rainbow' || cm === 'neon') ? hsl((t*48+160)%360,0.9,0.6) : (cm === 'custom' ? crgb : pal.secondary);
+        const bm = lay === 'bottom' ? railMetrics(w, h) : null;
+        const chs = lay === 'dual' ? [{ d:waveL, y:h*0.44, a:h*0.24, c:c1, lw:3 }, { d:waveR, y:h*0.56, a:h*0.24, c:c2, lw:2.6 }]
+          : (lay === 'bottom' ? [{ d:waveM, y:bm.baseY, a:Math.max(36, bm.baseY*0.28), c:c1, lw:2.8, sx:bm.startX, sw:bm.width, up:true }]
+          : [{ d:waveL, y:h*0.50, a:h*0.26, c:c1, lw:3 }, { d:waveR, y:h*0.50, a:h*0.26, c:c2, lw:2.4 }]);
+        const pts = 72, step = Math.floor(1024 / pts);
+        chs.forEach(ch => {
+          const sx = ch.sx !== undefined ? ch.sx : 0, sw = ch.sw !== undefined ? ch.sw : w;
+          ctx.beginPath();
+          for (let i = 0; i <= pts; i++) {
+            const idx = Math.min(1023, i*step);
+            let v = (ch.d[idx] - 128) / 128; if (ch.up) v = -Math.abs(v);
+            const x = sx + (i/pts)*sw, y = ch.y + v*ch.a;
+            if (i === 0) ctx.moveTo(x, y);
+            else {
+              const pi = Math.min(1023, (i-1)*step); let pv = (ch.d[pi]-128)/128; if (ch.up) pv = -Math.abs(pv);
+              const px = sx + ((i-1)/pts)*sw, py = ch.y + pv*ch.a;
+              ctx.quadraticCurveTo(px, py, (px+x)*0.5, (py+y)*0.5);
+            }
+          }
+          if (style === 'filled') { ctx.lineTo(sx+sw, ch.y); ctx.lineTo(sx, ch.y); ctx.closePath(); ctx.fillStyle = `rgba(${ch.c[0]},${ch.c[1]},${ch.c[2]},0.32)`; ctx.fill(); }
+          if (neon) { ctx.strokeStyle = `rgba(${ch.c[0]},${ch.c[1]},${ch.c[2]},0.30)`; ctx.lineWidth = ch.lw*3.4; ctx.stroke(); }
+          ctx.strokeStyle = `rgba(${ch.c[0]},${ch.c[1]},${ch.c[2]},0.94)`; ctx.lineWidth = ch.lw; ctx.stroke();
+        });
+      }
+
+      function drawRadial(ctx, w, h, t, pal) {
+        const cx = w*0.5, cy = h*0.5, br = Math.min(w,h)*(0.19+smoothBass*0.07), cnt = simplePrefs.radialDensity==='low'?24:(simplePrefs.radialDensity==='high'?72:48), style = simplePrefs.radialStyle||'rays', cm = simplePrefs.radialColor||'reactive', neon = cm==='neon';
+        const pc = colFor(cm, simplePrefs.radialCustomColor, 0, cnt, t, pal);
+        const g = ctx.createRadialGradient(cx, cy, br*0.2, cx, cy, br*2);
+        g.addColorStop(0, `rgba(${pc[0]},${pc[1]},${pc[2]},${(0.24+smoothBass*0.28).toFixed(3)})`); g.addColorStop(1, `rgba(${pc[0]},${pc[1]},${pc[2]},0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, br*2, 0, Math.PI*2); ctx.fill();
+        if (style === 'rings') {
+          for (let r = 0; r < 4; r++) {
+            const rad = br*(0.55 + r*0.42 + (r===0?smoothBass:(r===1?smoothMid:smoothTreb))*0.35), col = colFor(cm, simplePrefs.radialCustomColor, r*8, 32, t, pal);
+            if (neon) { ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},0.28)`; ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(cx,cy,rad,0,Math.PI*2); ctx.stroke(); }
+            ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},0.9)`; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx,cy,rad,0,Math.PI*2); ctx.stroke();
+          }
+          return;
+        }
+        ctx.lineCap = 'round'; const lw = Math.max(2, Math.min(w,h)*0.008);
+        for (let i = 0; i < cnt; i++) {
+          const ang = (i/cnt)*Math.PI*2 + t*0.25, bi = Math.floor((i/cnt)*bars.length), len = br*(0.14+bars[bi]*0.92), col = colFor(cm, simplePrefs.radialCustomColor, i, cnt, t, pal);
+          const x1=cx+Math.cos(ang)*br, y1=cy+Math.sin(ang)*br, x2=cx+Math.cos(ang)*(br+len), y2=cy+Math.sin(ang)*(br+len);
+          if (style === 'dots') {
+            if (neon) { ctx.fillStyle=`rgba(${col[0]},${col[1]},${col[2]},0.30)`; ctx.beginPath(); ctx.arc(x2,y2,lw*1.4,0,Math.PI*2); ctx.fill(); }
+            ctx.fillStyle=`rgba(${col[0]},${col[1]},${col[2]},0.92)`; ctx.beginPath(); ctx.arc(x2,y2,lw*0.85,0,Math.PI*2); ctx.fill();
+          } else {
+            if (neon) { ctx.strokeStyle=`rgba(${col[0]},${col[1]},${col[2]},0.28)`; ctx.lineWidth=lw*2.4; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
+            ctx.strokeStyle=`rgba(${col[0]},${col[1]},${col[2]},0.90)`; ctx.lineWidth=lw; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+          }
+        }
+      }
+
+      function applyBgVis() {
+        const root = document.querySelector('.widget-root'); if (!root) return;
+        root.classList.toggle('simple-hide-bg-art', Boolean(simplePrefs.enabled && !simplePrefs.showBgArt));
+        root.classList.toggle('simple-viz-active', Boolean(simplePrefs.enabled));
+        document.documentElement.style.setProperty('--simple-bg-color', simplePrefs.bgColor || '#0e0816');
+        const tint = document.getElementById('milkdrop-tint');
+        if (tint && simplePrefs.enabled) tint.style.backgroundColor = 'transparent';
+        if (simplePrefs.enabled) { simpleCanvas.style.filter = mdCanvas.style.filter || ''; simpleCanvas.style.transform = mdCanvas.style.transform || ''; }
+      }
+
+      function renderFrame(now) {
+        rafId = null;
+        if (!simplePrefs.enabled || state.isStandby || document.hidden) return;
+        const snap = getCurrentPlaybackSnapshot();
+        if (!snap || !snap.isPlaying) { layerEl.classList.remove('is-active'); return; }
+        if (now - lastDrawAt < 32) { rafId = requestAnimationFrame(renderFrame); return; }
+        lastDrawAt = now;
+        if (simplePrefs.mode === 'random' && now - lastCycleAt > 25000) pickNext(true);
+        const tw = Math.max(240, Math.round((simpleCanvas.clientWidth || window.innerWidth || 800) * 0.6));
+        const th = Math.max(140, Math.round((simpleCanvas.clientHeight || window.innerHeight || 480) * 0.6));
+        if (simpleCanvas.width !== tw || simpleCanvas.height !== th) { simpleCanvas.width = tw; simpleCanvas.height = th; }
+        if (!simpleCtx) simpleCtx = simpleCanvas.getContext('2d');
+        if (!simpleCtx) return;
+        const feed = window.__maSharedAudioFeed.sample(now, Math.max(1, parseFloat(simplePrefs.reactivity)||1), bars, peaks);
+        waveM.set(feed.waveM); waveL.set(feed.waveL); waveR.set(feed.waveR);
+        smoothBass = smoothBass*0.65 + feed.bass*0.35; smoothMid = smoothMid*0.65 + feed.mid*0.35; smoothTreb = smoothTreb*0.65 + feed.treb*0.35;
+        simpleCtx.clearRect(0, 0, tw, th);
+        const pal = getPal(), t = now * 0.001;
+        if (activeEffectId === 'spectrum') drawSpectrum(simpleCtx, tw, th, t, pal);
+        else if (activeEffectId === 'waveform') drawWaveform(simpleCtx, tw, th, t, pal);
+        else if (activeEffectId === 'radial') drawRadial(simpleCtx, tw, th, t, pal);
+        else drawAura(simpleCtx, tw, th, t, pal);
+        rafId = requestAnimationFrame(renderFrame);
+      }
+
+      function startLoop() { if (rafId === null) rafId = requestAnimationFrame(renderFrame); }
+      function stopLoop() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; } }
+      function renderHeader() {
+        if (!simplePrefs.enabled || !showingLabel) return;
+        const f = EFFECTS.find(e => e.id === activeEffectId);
+        const n = f ? f.name : 'Spectrum Bars';
+        showingLabel.textContent = simplePrefs.mode === 'random' ? `\u27f3 ${n}` : n;
+      }
+      function pills(lbl, key, opts) {
+        const cur = simplePrefs[key];
+        return `<div class="simple-opt-row"><span class="simple-opt-label">${lbl}</span><div class="simple-opt-pills">` +
+          opts.map(o => `<button type="button" class="simple-opt-pill${cur===o.val?' is-selected':''}" data-opt-key="${key}" data-opt-val="${o.val}">${o.label}</button>`).join('') +
+          `</div></div>`;
+      }
+      function syncUI() {
+        simpleSwitch.classList.toggle('is-on', simplePrefs.enabled);
+        simpleSwitch.setAttribute('aria-checked', String(simplePrefs.enabled));
+        mdCanvas.style.display = simplePrefs.enabled ? 'none' : '';
+        simpleCanvas.style.display = simplePrefs.enabled ? 'block' : 'none';
+        applyBgVis();
+        if (!simplePrefs.enabled) { if (starBtn) starBtn.style.display = ''; return; }
+        if (presetSection) presetSection.style.display = 'flex';
+        if (starBtn) starBtn.style.display = 'none';
+        if (chevron) chevron.classList.toggle('is-open', Boolean(simplePrefs.expanded));
+        if (presetList) presetList.style.display = simplePrefs.expanded ? 'flex' : 'none';
+        renderHeader();
+        if (!presetList) return;
+        const selId = simplePrefs.mode === 'random' ? activeEffectId : simplePrefs.effect;
+        let html = `<div class="simple-random-row"><span class="simple-random-label">Random Cycle</span><button type="button" class="milkdrop-switch${simplePrefs.mode==='random'?' is-on':''}" id="simple-random-switch" role="switch"><span class="milkdrop-switch-thumb"></span></button></div><div class="simple-effect-grid">`;
+        EFFECTS.forEach(e => { html += `<button type="button" class="simple-effect-btn${selId===e.id?' is-selected':''}" data-simple-val="${e.id}" title="${e.name}">${e.shortName}</button>`; });
+        html += `</div><div class="simple-opts-panel">`;
+        if (selId === 'spectrum') {
+          html += pills('Layout', 'spectrumLayout', [{val:'bottom',label:'Bottom'},{val:'mirrored',label:'Mirrored'}]);
+          html += pills('Style', 'spectrumStyle', [{val:'solid',label:'Solid'},{val:'squares',label:'Squares'},{val:'rectangles',label:'Rects'},{val:'dots',label:'Dots'},{val:'pills',label:'Pills'}]);
+          html += pills('Color', 'spectrumColor', [{val:'reactive',label:'Reactive'},{val:'rainbow',label:'Rainbow'},{val:'neon',label:'Neon'},{val:'custom',label:'Custom'}]);
+          if (simplePrefs.spectrumColor==='custom') html += `<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="spectrumCustomColor" value="${simplePrefs.spectrumCustomColor}" /></div>`;
+        } else if (selId === 'aura') {
+          html += pills('Style', 'auraStyle', [{val:'blobs',label:'Soft Blobs'},{val:'aurora',label:'Aurora'}]);
+          html += pills('Speed', 'auraSpeed', [{val:'slow',label:'Slow'},{val:'normal',label:'Normal'},{val:'fast',label:'Fast'}]);
+          html += pills('Color', 'auraColor', [{val:'reactive',label:'Reactive'},{val:'rainbow',label:'Rainbow'},{val:'custom',label:'Custom'}]);
+          if (simplePrefs.auraColor==='custom') html += `<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="auraCustomColor" value="${simplePrefs.auraCustomColor}" /></div>`;
+        } else if (selId === 'waveform') {
+          html += pills('Layout', 'waveLayout', [{val:'dual',label:'Dual L/R'},{val:'overlay',label:'Overlay'},{val:'bottom',label:'Bottom'}]);
+          html += pills('Style', 'waveStyle', [{val:'line',label:'Line'},{val:'filled',label:'Filled'},{val:'neon',label:'Neon'}]);
+          html += pills('Color', 'waveColor', [{val:'reactive',label:'Reactive'},{val:'rainbow',label:'Rainbow'},{val:'neon',label:'Neon'},{val:'custom',label:'Custom'}]);
+          if (simplePrefs.waveColor==='custom') html += `<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="waveCustomColor" value="${simplePrefs.waveCustomColor}" /></div>`;
+        } else if (selId === 'radial') {
+          html += pills('Style', 'radialStyle', [{val:'rays',label:'Rays'},{val:'rings',label:'Rings'},{val:'dots',label:'Dots'}]);
+          html += pills('Density', 'radialDensity', [{val:'low',label:'Low'},{val:'med',label:'Med'},{val:'high',label:'High'}]);
+          html += pills('Color', 'radialColor', [{val:'reactive',label:'Reactive'},{val:'rainbow',label:'Rainbow'},{val:'neon',label:'Neon'},{val:'custom',label:'Custom'}]);
+          if (simplePrefs.radialColor==='custom') html += `<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="radialCustomColor" value="${simplePrefs.radialCustomColor}" /></div>`;
+        }
+        html += pills('Reactivity', 'reactivity', [{val:'1',label:'1x'},{val:'1.5',label:'1.5x'},{val:'2',label:'2x'},{val:'3',label:'3x'}]);
+        html += `<div class="simple-opt-row"><span class="simple-opt-label">Background Art</span><button type="button" class="milkdrop-switch${simplePrefs.showBgArt?' is-on':''}" id="simple-bg-art-switch" role="switch"><span class="milkdrop-switch-thumb"></span></button></div>`;
+        if (!simplePrefs.showBgArt) html += `<div class="simple-opt-row"><span class="simple-opt-label">Background Color</span><input type="color" class="simple-color-input" data-color-key="bgColor" value="${simplePrefs.bgColor}" /></div>`;
+        html += `</div>`;
+        presetList.innerHTML = html;
+      }
+
+      function syncPlayback(snap) {
+        syncUI();
+        if (!simplePrefs.enabled) { stopLoop(); return; }
+        const cs = snap || getCurrentPlaybackSnapshot();
+        const playing = Boolean(cs && cs.isPlaying) && !state.isStandby;
+        if (cs && cs.trackKey && cs.trackKey !== lastTrackKey) {
+          const had = Boolean(lastTrackKey); lastTrackKey = cs.trackKey;
+          if (had && playing && simplePrefs.mode === 'random') pickNext(true);
+        }
+        if (playing) { layerEl.classList.add('is-active'); startLoop(); }
+        else { layerEl.classList.remove('is-active'); stopLoop(); }
+      }
+
+      window.__maDisableSimpleViz = () => {
+        if (!simplePrefs.enabled) return;
+        simplePrefs.enabled = false; savePrefs(); stopLoop();
+        simpleSwitch.classList.remove('is-on'); simpleSwitch.setAttribute('aria-checked', 'false');
+        simpleCanvas.style.display = 'none'; applyBgVis();
+      };
+
+      const origSync = milkdropController.sync;
+      milkdropController.sync = (snap) => { origSync(snap); if (simplePrefs.enabled) syncPlayback(snap); else { simpleCanvas.style.display = 'none'; mdCanvas.style.display = ''; if (starBtn) starBtn.style.display = ''; applyBgVis(); } };
+      const origOpen = milkdropController.openModal;
+      milkdropController.openModal = () => { origOpen(); syncUI(); };
+      ['setBlur','setOpacity','setBrightness'].forEach(fn => {
+        const origFn = milkdropController[fn];
+        milkdropController[fn] = (v, c) => { origFn(v, c); if (simplePrefs.enabled) { if (presetSection) presetSection.style.display = 'flex'; applyBgVis(); } };
+      });
+
+      mdSwitch.addEventListener('click', () => setTimeout(() => {
+        if (isMilkdropOn()) { if (window.__maDisableSimpleViz) window.__maDisableSimpleViz(); if (window.__maDisableKaleidoViz) window.__maDisableKaleidoViz(); }
+        syncPlayback();
+      }, 0));
+      simpleSwitch.addEventListener('click', () => {
+        simplePrefs.enabled = !simplePrefs.enabled;
+        if (simplePrefs.enabled) { if (isMilkdropOn()) milkdropController.toggleEnabled(); if (window.__maDisableKaleidoViz) window.__maDisableKaleidoViz(); }
+        savePrefs();
+        if (!simplePrefs.enabled) { milkdropController.openModal(); milkdropController.sync(); } else syncPlayback();
+      });
+      if (presetHeader) presetHeader.addEventListener('click', (evt) => {
+        if (!simplePrefs.enabled || (evt.target && evt.target.closest('#milkdrop-star-btn'))) return;
+        evt.stopImmediatePropagation(); simplePrefs.expanded = !simplePrefs.expanded; savePrefs(); syncUI();
+      }, { capture: true });
+      if (presetList) {
+        presetList.addEventListener('click', (evt) => {
+          if (!simplePrefs.enabled) return;
+          const rb = evt.target.closest('#simple-random-switch');
+          if (rb) { evt.stopImmediatePropagation(); simplePrefs.mode = simplePrefs.mode==='random'?'fixed':'random'; if (simplePrefs.mode==='random') pickNext(true); else activeEffectId=simplePrefs.effect; savePrefs(); syncUI(); return; }
+          const bb = evt.target.closest('#simple-bg-art-switch');
+          if (bb) { evt.stopImmediatePropagation(); simplePrefs.showBgArt = !simplePrefs.showBgArt; savePrefs(); syncUI(); return; }
+          const eb = evt.target.closest('.simple-effect-btn[data-simple-val]');
+          if (eb) { evt.stopImmediatePropagation(); simplePrefs.mode='fixed'; simplePrefs.effect=eb.getAttribute('data-simple-val'); activeEffectId=simplePrefs.effect; savePrefs(); syncUI(); return; }
+          const pb = evt.target.closest('.simple-opt-pill[data-opt-key]');
+          if (pb) { evt.stopImmediatePropagation(); simplePrefs[pb.getAttribute('data-opt-key')] = pb.getAttribute('data-opt-val'); savePrefs(); syncUI(); }
+        }, { capture: true });
+        presetList.addEventListener('input', (evt) => {
+          if (!simplePrefs.enabled) return;
+          const ci = evt.target.closest('.simple-color-input[data-color-key]');
+          if (ci) { simplePrefs[ci.getAttribute('data-color-key')] = ci.value; savePrefs(); applyBgVis(); }
+        });
+      }
+      document.addEventListener('visibilitychange', () => { if (simplePrefs.enabled) syncPlayback(); });
+      syncPlayback();
+    })();
+
+    // Lightweight WebGL1 "Kaleidosync" Visualizer
+    (function setupKaleidoVisualizer() {
+      const modal = document.getElementById('milkdrop-modal');
+      const mdSwitch = document.getElementById('milkdrop-enabled-switch');
+      const mdRow = mdSwitch ? mdSwitch.closest('.milkdrop-menu-row') : null;
+      const mdStack = document.querySelector('#milkdrop-layer .milkdrop-stack');
+      const mdCanvas = document.getElementById('milkdrop-canvas');
+      const layerEl = document.getElementById('milkdrop-layer');
+      const presetSection = document.getElementById('milkdrop-preset-section');
+      const presetHeader = document.getElementById('milkdrop-preset-header');
+      const presetList = document.getElementById('milkdrop-preset-list');
+      const showingLabel = document.getElementById('milkdrop-showing-label');
+      const starBtn = document.getElementById('milkdrop-star-btn');
+      const chevron = document.getElementById('milkdrop-chevron');
+      if (!modal || !mdSwitch || !mdRow || !mdStack || !mdCanvas || !layerEl) return;
+
+      const kaleidoRow = document.createElement('div');
+      kaleidoRow.className = 'milkdrop-menu-row';
+      kaleidoRow.id = 'kaleido-viz-row';
+      kaleidoRow.innerHTML = `
+        <svg id="kaleido-viz-icon" class="milkdrop-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 19 7 22 15 16 21 8 21 2 15 5 7 12 2"></polygon>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+        <span class="milkdrop-menu-label">Enable Kaleidosync</span>
+        <button id="kaleido-enabled-switch" class="milkdrop-switch" type="button" role="switch" aria-checked="false" aria-label="Toggle Kaleidosync Visualizer">
+          <span class="milkdrop-switch-thumb"></span>
+        </button>
+      `;
+      mdRow.insertAdjacentElement('afterend', kaleidoRow);
+      const kaleidoSwitch = document.getElementById('kaleido-enabled-switch');
+
+      const kaleidoCanvas = document.createElement('canvas');
+      kaleidoCanvas.id = 'kaleido-canvas';
+      kaleidoCanvas.className = 'milkdrop-canvas';
+      kaleidoCanvas.style.display = 'none';
+      mdStack.appendChild(kaleidoCanvas);
+
+      const STORAGE_KEY = 'ma_icue_kaleido_viz_v1';
+      const RANDOM_VAL = '__random_kaleido__';
+      const SKETCHES = [
+        { id: 'kaleidoscope', name: 'Kaleidoscope', idx: 0 },
+        { id: 'wavesync', name: 'Wavesync', idx: 1 },
+        { id: 'tunnel', name: 'Neon Tunnel', idx: 2 },
+        { id: 'prism', name: 'Prism Mandala', idx: 3 },
+        { id: 'plasma', name: 'Plasma Drift', idx: 4 }
+      ];
+
+      let kPrefs = { enabled: false, mode: 'random', sketch: 'kaleidoscope', expanded: true, quality: 'med', fps: '60', reactivity: '1', colorMode: 'spectrum' };
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') Object.keys(kPrefs).forEach(k => { if (k in parsed && typeof parsed[k] === typeof kPrefs[k]) kPrefs[k] = parsed[k]; });
+        }
+      } catch (e) {}
+      const savePrefs = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(kPrefs)); } catch (e) {} };
+      const isMilkdropOn = () => mdSwitch.classList.contains('is-on');
+      if (kPrefs.enabled) { if (isMilkdropOn()) milkdropController.toggleEnabled(); if (window.__maDisableSimpleViz) window.__maDisableSimpleViz(); }
+
+      let activeSketchId = kPrefs.sketch || 'kaleidoscope', lastCycleAt = performance.now(), lastTrackKey = '', rafId = null, lastDrawAt = 0;
+      let sBass = 0, sMid = 0, sTreb = 0, gl = null, glProg = null, glPosBuf = null, glFailed = false, uLoc = {};
+      const VERT = 'attribute vec2 aPos; void main(){ gl_Position=vec4(aPos,0.0,1.0); }';
+      const FRAG = `precision mediump float;
+        uniform vec2 uRes; uniform float uTime, uBass, uMid, uTreb, uMode, uSpec; uniform vec3 uCol1, uCol2;
+        vec3 pal(float t){ vec3 s=0.5+0.5*cos(6.28318*(t+vec3(0.0,0.33,0.67))); vec3 r=mix(uCol1,uCol2,0.5+0.5*sin(t*6.28318)); return mix(r,s,uSpec); }
+        void main(){
+          vec2 uv=(gl_FragCoord.xy-0.5*uRes)/min(uRes.x,uRes.y); float r=length(uv), a=atan(uv.y,uv.x); vec3 col=vec3(0.0);
+          if(uMode<0.5){
+            float ka=abs(mod(a+uTime*0.18,6.28318/6.0)-3.14159/6.0); vec2 p=vec2(cos(ka),sin(ka))*(r*(1.4-uBass*0.35));
+            float v=sin(p.x*8.0+uTime*1.4)+cos(p.y*8.0-uTime*1.1)+sin((p.x+p.y)*6.0+uBass*4.0);
+            float rings=smoothstep(0.15,0.95,abs(sin(r*10.0-uTime*2.0-uMid*2.5)));
+            col=pal(v*0.18+r*0.4+uTime*0.08)*(0.45+0.55*rings)*(0.65+uBass*0.7);
+          } else if(uMode<1.5){
+            float w1=sin(uv.x*7.0+uTime*1.8+sin(uv.y*4.0+uTime)*(1.2+uBass)), w2=cos(uv.y*6.0-uTime*1.3+sin(uv.x*5.0-uTime*0.8)*(1.1+uMid));
+            float band=abs(w1+w2)*0.5, glow=0.08/max(0.05,abs(uv.y-0.25*sin(uv.x*4.0+uTime*2.0)*(0.6+uBass)));
+            col=pal(band*0.45+uv.x*0.25+uTime*0.07)*(0.45+band*0.5)+pal(uTime*0.15)*glow*(0.35+uTreb);
+          } else if(uMode<2.5){
+            float z=0.35/max(0.06,r)+uTime*(1.4+uBass*1.6), tw=a*3.0+sin(z*0.8)*(0.8+uMid), grid=abs(sin(z*2.2))*abs(cos(tw*2.0));
+            col=pal(z*0.12+a/6.28318)*pow(grid,0.55)*(0.55+uBass*0.85)*smoothstep(0.02,0.35,r);
+          } else if(uMode<3.5){
+            float ka=abs(mod(a-uTime*0.12,6.28318/8.0)-3.14159/8.0); vec2 p=vec2(cos(ka),sin(ka))*r;
+            float facet=abs(sin(p.x*12.0+uMid*3.0)*cos(p.y*12.0-uTime*1.2)), halo=smoothstep(0.85,0.05,abs(r-(0.38+uBass*0.14)));
+            col=pal(facet*0.6+r*0.35+uTime*0.06)*(0.4+facet*0.75)+pal(uTreb*0.5+0.2)*halo*0.45;
+          } else {
+            float v=(sin(uv.x*3.8+uTime*0.9)+sin(uv.y*3.6-uTime*0.8)+sin((uv.x+uv.y)*3.2+uTime*1.1+uBass*2.0)+sin(r*6.0-uTime*1.5-uMid*2.0))*0.25;
+            col=pal(v*0.65+uTime*0.05)*(0.58+0.42*sin(v*3.14159+uTreb*2.0))*(0.75+uBass*0.45);
+          }
+          gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
+        }`;
+
+      function initGL() {
+        if (gl && glProg) return true; if (glFailed) return false;
+        try {
+          gl = kaleidoCanvas.getContext('webgl', { alpha: false, antialias: false });
+          if (!gl) { glFailed = true; return false; }
+          const comp = (tp, sr) => { const s = gl.createShader(tp); gl.shaderSource(s, sr); gl.compileShader(s); return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null; };
+          const vs = comp(gl.VERTEX_SHADER, VERT), fs = comp(gl.FRAGMENT_SHADER, FRAG);
+          if (!vs || !fs) { glFailed = true; return false; }
+          glProg = gl.createProgram(); gl.attachShader(glProg, vs); gl.attachShader(glProg, fs); gl.linkProgram(glProg);
+          if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) { glFailed = true; return false; }
+          gl.useProgram(glProg);
+          glPosBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, glPosBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
+          const ap = gl.getAttribLocation(glProg, 'aPos'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+          ['uRes','uTime','uBass','uMid','uTreb','uCol1','uCol2','uMode','uSpec'].forEach(n => uLoc[n] = gl.getUniformLocation(glProg, n));
+          return true;
+        } catch (e) { glFailed = true; return false; }
+      }
+      function hex3(h) { const c=String(h||'').replace('#','').trim(); return c.length>=6?[(parseInt(c.slice(0,2),16)||192)/255,(parseInt(c.slice(2,4),16)||132)/255,(parseInt(c.slice(4,6),16)||252)/255]:[0.75,0.52,0.99]; }
+      function pickNext(fd) {
+        if (kPrefs.mode === 'fixed') { activeSketchId = kPrefs.sketch || 'kaleidoscope'; return; }
+        const p = SKETCHES.map(s => s.id); let n = p[Math.floor(Math.random()*p.length)];
+        if (fd && p.length > 1 && n === activeSketchId) n = p[(p.indexOf(activeSketchId)+1)%p.length];
+        activeSketchId = n; lastCycleAt = performance.now(); renderHeader();
+      }
+      function renderFrame(now) {
+        rafId = null;
+        if (!kPrefs.enabled || state.isStandby || document.hidden) return;
+        const snap = getCurrentPlaybackSnapshot(); if (!snap || !snap.isPlaying) { layerEl.classList.remove('is-active'); return; }
+        if (now - lastDrawAt < (kPrefs.fps === '60' ? 15 : 32)) { rafId = requestAnimationFrame(renderFrame); return; }
+        lastDrawAt = now;
+        if (kPrefs.mode === 'random' && now - lastCycleAt > 25000) pickNext(true);
+        if (!initGL()) { kPrefs.enabled = false; savePrefs(); kaleidoSwitch.classList.remove('is-on'); document.getElementById('simple-viz-enabled-switch')?.click(); return; }
+        const sc = kPrefs.quality === 'low' ? 0.35 : (kPrefs.quality === 'high' ? 0.85 : 0.55);
+        const tw = Math.max(180, Math.round((kaleidoCanvas.clientWidth || window.innerWidth || 800)*sc));
+        const th = Math.max(110, Math.round((kaleidoCanvas.clientHeight || window.innerHeight || 480)*sc));
+        if (kaleidoCanvas.width !== tw || kaleidoCanvas.height !== th) { kaleidoCanvas.width = tw; kaleidoCanvas.height = th; gl.viewport(0, 0, tw, th); }
+        const feed = window.__maSharedAudioFeed.sample(now, Math.max(1, parseFloat(kPrefs.reactivity)||1), null, null);
+        sBass = sBass*0.58 + feed.bass*0.42; sMid = sMid*0.58 + feed.mid*0.42; sTreb = sTreb*0.58 + feed.treb*0.42;
+        const c1 = hex3(document.documentElement.style.getPropertyValue('--active-accent') || '#c084fc');
+        const c2 = [Math.min(1, c1[2]*0.85+0.15), Math.min(1, c1[0]*0.72+0.18), Math.min(1, c1[1]*0.9+0.22)];
+        const sk = SKETCHES.find(s => s.id === activeSketchId) || SKETCHES[0];
+        gl.useProgram(glProg);
+        gl.uniform2f(uLoc.uRes, tw, th); gl.uniform1f(uLoc.uTime, now*0.001);
+        gl.uniform1f(uLoc.uBass, sBass); gl.uniform1f(uLoc.uMid, sMid); gl.uniform1f(uLoc.uTreb, sTreb);
+        gl.uniform3f(uLoc.uCol1, c1[0], c1[1], c1[2]); gl.uniform3f(uLoc.uCol2, c2[0], c2[1], c2[2]);
+        gl.uniform1f(uLoc.uMode, sk.idx); gl.uniform1f(uLoc.uSpec, kPrefs.colorMode === 'spectrum' ? 1.0 : 0.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        rafId = requestAnimationFrame(renderFrame);
+      }
+      function startLoop() { if (rafId === null) rafId = requestAnimationFrame(renderFrame); }
+      function stopLoop() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; } }
+      function renderHeader() { if (!kPrefs.enabled || !showingLabel) return; const f = SKETCHES.find(s=>s.id===activeSketchId); showingLabel.textContent = kPrefs.mode==='random' ? `\u27f3 ${f?f.name:'Kaleidoscope'}` : (f?f.name:'Kaleidoscope'); }
+      function pills(lbl, key, opts) { return `<div class="simple-opt-row"><span class="simple-opt-label">${lbl}</span><div class="simple-opt-pills">` + opts.map(o=>`<button type="button" class="simple-opt-pill${kPrefs[key]===o.val?' is-selected':''}" data-kopt-key="${key}" data-kopt-val="${o.val}">${o.label}</button>`).join('') + `</div></div>`; }
+      function applyFilters() { if (!kPrefs.enabled) return; kaleidoCanvas.style.filter = mdCanvas.style.filter || ''; kaleidoCanvas.style.transform = mdCanvas.style.transform || ''; const t = document.getElementById('milkdrop-tint'); if (t) t.style.backgroundColor = 'transparent'; }
+      function syncUI() {
+        kaleidoSwitch.classList.toggle('is-on', kPrefs.enabled); kaleidoSwitch.setAttribute('aria-checked', String(kPrefs.enabled));
+        kaleidoCanvas.style.display = kPrefs.enabled ? 'block' : 'none';
+        if (kPrefs.enabled) { mdCanvas.style.display = 'none'; const sc = document.getElementById('simple-viz-canvas'); if (sc) sc.style.display = 'none'; applyFilters(); }
+        if (!kPrefs.enabled) return;
+        if (presetSection) presetSection.style.display = 'flex'; if (starBtn) starBtn.style.display = 'none';
+        if (chevron) chevron.classList.toggle('is-open', Boolean(kPrefs.expanded));
+        if (presetList) presetList.style.display = kPrefs.expanded ? 'flex' : 'none';
+        renderHeader(); if (!presetList) return;
+        const chk = '<svg class="milkdrop-preset-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+        const ir = kPrefs.mode === 'random';
+        let html = `<button type="button" class="milkdrop-preset-item${ir?' is-selected':''}" data-kaleido-val="${RANDOM_VAL}"><span class="milkdrop-preset-item-name">Random sketch</span>${ir?chk:''}</button><div class="milkdrop-menu-sep"></div>`;
+        SKETCHES.forEach(s => { const is = kPrefs.mode==='fixed' && kPrefs.sketch===s.id; html += `<button type="button" class="milkdrop-preset-item${is?' is-selected':''}" data-kaleido-val="${s.id}"><span class="milkdrop-preset-item-name">${s.name}</span>${is?chk:''}</button>`; });
+        html += '<div class="simple-opts-panel" style="margin-top:6px;">' + pills('Resolution','quality',[{val:'low',label:'Low'},{val:'med',label:'Med'},{val:'high',label:'High'}]) + pills('FPS Cap','fps',[{val:'30',label:'30 fps'},{val:'60',label:'60 fps'}]) + pills('Reactivity','reactivity',[{val:'1',label:'1x'},{val:'1.5',label:'1.5x'},{val:'2',label:'2x'},{val:'3',label:'3x'}]) + pills('Color','colorMode',[{val:'spectrum',label:'Spectrum'},{val:'reactive',label:'Reactive'}]) + '</div>';
+        presetList.innerHTML = html;
+      }
+      function syncPlayback(snap) {
+        syncUI(); if (!kPrefs.enabled) { stopLoop(); return; }
+        const cs = snap || getCurrentPlaybackSnapshot(), playing = Boolean(cs && cs.isPlaying) && !state.isStandby;
+        if (cs && cs.trackKey && cs.trackKey !== lastTrackKey) { const had=Boolean(lastTrackKey); lastTrackKey=cs.trackKey; if (had && playing && kPrefs.mode==='random') pickNext(true); }
+        if (playing) { layerEl.classList.add('is-active'); startLoop(); } else { layerEl.classList.remove('is-active'); stopLoop(); }
+      }
+      window.__maDisableKaleidoViz = () => { if (!kPrefs.enabled) return; kPrefs.enabled=false; savePrefs(); stopLoop(); kaleidoSwitch.classList.remove('is-on'); kaleidoSwitch.setAttribute('aria-checked','false'); kaleidoCanvas.style.display='none'; };
+      const origSync = milkdropController.sync;
+      milkdropController.sync = (snap) => { origSync(snap); if (kPrefs.enabled) syncPlayback(snap); else kaleidoCanvas.style.display = 'none'; };
+      const origOpen = milkdropController.openModal;
+      milkdropController.openModal = () => { origOpen(); syncUI(); };
+      ['setBlur','setOpacity','setBrightness'].forEach(fn => {
+        const origFn = milkdropController[fn];
+        milkdropController[fn] = (v, c) => { origFn(v, c); if (kPrefs.enabled) { if (presetSection) presetSection.style.display = 'flex'; applyFilters(); } };
+      });
+      kaleidoSwitch.addEventListener('click', () => {
+        kPrefs.enabled = !kPrefs.enabled;
+        if (kPrefs.enabled) { if (isMilkdropOn()) milkdropController.toggleEnabled(); if (window.__maDisableSimpleViz) window.__maDisableSimpleViz(); }
+        savePrefs();
+        if (!kPrefs.enabled) { milkdropController.openModal(); milkdropController.sync(); } else syncPlayback();
+      });
+      if (presetHeader) presetHeader.addEventListener('click', (evt) => { if (!kPrefs.enabled || (evt.target && evt.target.closest('#milkdrop-star-btn'))) return; evt.stopImmediatePropagation(); kPrefs.expanded=!kPrefs.expanded; savePrefs(); syncUI(); }, { capture: true });
+      if (presetList) presetList.addEventListener('click', (evt) => {
+        if (!kPrefs.enabled) return;
+        const sb = evt.target.closest('.milkdrop-preset-item[data-kaleido-val]');
+        if (sb) { evt.stopImmediatePropagation(); const v = sb.getAttribute('data-kaleido-val'); if (v===RANDOM_VAL) { kPrefs.mode='random'; pickNext(true); } else { kPrefs.mode='fixed'; kPrefs.sketch=v; activeSketchId=v; } savePrefs(); syncUI(); return; }
+        const pb = evt.target.closest('.simple-opt-pill[data-kopt-key]');
+        if (pb) { evt.stopImmediatePropagation(); kPrefs[pb.getAttribute('data-kopt-key')] = pb.getAttribute('data-kopt-val'); savePrefs(); syncUI(); }
+      }, { capture: true });
+      document.addEventListener('visibilitychange', () => { if (kPrefs.enabled) syncPlayback(); });
+      syncPlayback();
     })();
 
     // =========================================================================
@@ -7440,15 +8340,34 @@
         });
       }
 
-      // Hamburger Button -> Restores MilkDrop Focus Mode if active, otherwise toggles Slide-Out Navigation Drawer
+      // Hamburger Button -> State-aware 3-stage focus & menu toggle
       const hamburgerBtn = document.getElementById('hamburger-btn');
       if (hamburgerBtn) {
         hamburgerBtn.addEventListener('click', () => {
-          if (state.milkdropFocusMode && state.milkdropFocusMode !== 'normal') {
+          if (state.milkdropFocusMode === 'fullscreen') {
             setMilkdropFocusMode('normal');
+            setCardFlipped(false);
+            setNavOpen(false);
             return;
           }
-          setNavOpen(!state.isNavOpen);
+          if (state.milkdropFocusMode === 'mini') {
+            setMilkdropFocusMode('normal');
+            setNavOpen(true);
+            if (!state.isCardFlipped) {
+              setCardFlipped(true);
+              loadActiveLibraryCategory();
+            }
+            return;
+          }
+          if (!state.isNavOpen) {
+            setNavOpen(true);
+            if (!state.isCardFlipped) {
+              setCardFlipped(true);
+              loadActiveLibraryCategory();
+            }
+          } else {
+            setNavOpen(false);
+          }
         });
       }
 
@@ -8306,15 +9225,36 @@
 
     (function setupCoverArtFocusGestures() {
       const frontFace = document.querySelector('.flip-face-front');
+      const flipCard = document.getElementById('flip-card');
+      const widgetRoot = document.querySelector('.widget-root');
       if (!frontFace) return;
 
       let activePointerId = null;
       let startX = 0;
       let startY = 0;
       let swiped = false;
+      let hFlipping = false;
+      let hFlipDeg = 0;
+      let hFlipReachedEdge = false;
+      let hFlipCardRect = null;
+      let hFlipLoaded = false;
       let lastTapTime = 0;
       let lastTapX = 0;
       let lastTapY = 0;
+      let singleTapTimer = null;
+
+      function completeLeftFlipToStandard() {
+        if (!flipCard) return;
+        flipCard.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)';
+        flipCard.style.transform = 'rotateY(-180deg)';
+        setTimeout(() => {
+          flipCard.style.transition = 'none';
+          flipCard.style.transform = '';
+          setCardFlipped(true);
+          void flipCard.offsetWidth;
+          flipCard.style.transition = '';
+        }, 290);
+      }
 
       frontFace.addEventListener('pointerdown', (evt) => {
         if (state.isCardFlipped) return;
@@ -8324,21 +9264,70 @@
         startX = evt.clientX;
         startY = evt.clientY;
         swiped = false;
+        hFlipping = false;
+        hFlipDeg = 0;
+        hFlipReachedEdge = false;
+        hFlipCardRect = frontFace.getBoundingClientRect();
+        hFlipLoaded = false;
         try { frontFace.setPointerCapture(evt.pointerId); } catch (e) {}
       });
 
       frontFace.addEventListener('pointermove', (evt) => {
-        if (activePointerId === null || evt.pointerId !== activePointerId || swiped) return;
-        if (state.isCardFlipped) return;
+        if (activePointerId === null || evt.pointerId !== activePointerId) return;
+        if (evt.pointerType === 'mouse' && (evt.buttons & 1) === 0) {
+          if (hFlipping && flipCard) {
+            flipCard.style.transition = '';
+            flipCard.style.transform = '';
+          }
+          activePointerId = null;
+          hFlipping = false;
+          return;
+        }
+        if (state.isCardFlipped || state.milkdropFocusMode === 'fullscreen') return;
         const dx = evt.clientX - startX;
         const dy = evt.clientY - startY;
         const mode = state.milkdropFocusMode || 'normal';
+
+        if (hFlipping) {
+          const halfW = Math.max(60, (hFlipCardRect ? hFlipCardRect.width : 300) * 0.5);
+          const progress = Math.min(1, Math.abs(dx) / halfW);
+          if (hFlipCardRect && Math.abs(dx) >= 24 && (evt.clientX <= hFlipCardRect.left + 8 || evt.clientX >= hFlipCardRect.right - 8)) {
+            hFlipReachedEdge = true;
+          }
+          const clamped = hFlipReachedEdge ? 1 : progress;
+          hFlipDeg = (dx < 0 ? -1 : 1) * 180 * clamped;
+          if (flipCard) flipCard.style.transform = `rotateY(${hFlipDeg.toFixed(1)}deg)`;
+          return;
+        }
+
+        if (swiped) return;
+
+        // Horizontal swipe on large card = 1:1 interactive flip to last known menu without expanding left menu
+        if (mode === 'normal' && Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy)) {
+          hFlipping = true;
+          swiped = true;
+          if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
+          lastTapTime = 0;
+          if (flipCard) flipCard.style.transition = 'none';
+          if (!hFlipLoaded) {
+            hFlipLoaded = true;
+            loadActiveLibraryCategory();
+          }
+          const halfW = Math.max(60, (hFlipCardRect ? hFlipCardRect.width : 300) * 0.5);
+          const progress = Math.min(1, Math.abs(dx) / halfW);
+          hFlipDeg = (dx < 0 ? -1 : 1) * 180 * progress;
+          if (flipCard) flipCard.style.transform = `rotateY(${hFlipDeg.toFixed(1)}deg)`;
+          return;
+        }
+
         const upThreshold = mode === 'mini' ? -22 : -36;
         const downThreshold = 24;
 
         if (Math.abs(dy) > Math.abs(dx)) {
           if (dy <= upThreshold) {
             swiped = true;
+            if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
+            lastTapTime = 0;
             if (mode === 'normal') {
               setMilkdropFocusMode('mini');
             } else if (mode === 'mini') {
@@ -8346,6 +9335,8 @@
             }
           } else if (dy >= downThreshold && mode === 'mini') {
             swiped = true;
+            if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
+            lastTapTime = 0;
             setMilkdropFocusMode('normal');
           }
         }
@@ -8357,38 +9348,93 @@
         activePointerId = null;
         try { frontFace.releasePointerCapture(pid); } catch (e) {}
 
-        if (swiped || state.isCardFlipped) return;
+        if (hFlipping) {
+          hFlipping = false;
+          const shouldFlip = hFlipReachedEdge || Math.abs(hFlipDeg) >= 90;
+          if (flipCard) {
+            if (shouldFlip) {
+              if (hFlipDeg < 0) {
+                completeLeftFlipToStandard();
+              } else {
+                flipCard.style.transition = '';
+                flipCard.style.transform = '';
+                setCardFlipped(true);
+              }
+            } else {
+              flipCard.style.transition = '';
+              flipCard.style.transform = '';
+            }
+          }
+          return;
+        }
+
+        if (swiped || state.isCardFlipped || state.milkdropFocusMode === 'fullscreen') return;
         const dx = evt.clientX - startX;
         const dy = evt.clientY - startY;
         if (Math.hypot(dx, dy) > 16) return;
 
         const now = Date.now();
         const mode = state.milkdropFocusMode || 'normal';
-        if (now - lastTapTime <= 340 && Math.hypot(evt.clientX - lastTapX, evt.clientY - lastTapY) <= 45) {
+        if (now - lastTapTime <= 260 && Math.hypot(evt.clientX - lastTapX, evt.clientY - lastTapY) <= 45) {
+          if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
           lastTapTime = 0;
           if (mode === 'normal') {
             setMilkdropFocusMode('mini');
           } else if (mode === 'mini') {
-            setMilkdropFocusMode('normal');
+            setMilkdropFocusMode('fullscreen');
           }
         } else {
           lastTapTime = now;
           lastTapX = evt.clientX;
           lastTapY = evt.clientY;
+          if (singleTapTimer) clearTimeout(singleTapTimer);
+          singleTapTimer = setTimeout(() => {
+            singleTapTimer = null;
+            lastTapTime = 0;
+            if (mode === 'mini') {
+              setMilkdropFocusMode('normal');
+            } else {
+              setCardFlipped(true);
+              loadActiveLibraryCategory();
+            }
+          }, 260);
         }
       };
 
       frontFace.addEventListener('pointerup', endGesture);
-      frontFace.addEventListener('pointercancel', () => {
+      const cancelGesture = () => {
+        if (hFlipping && flipCard) {
+          flipCard.style.transition = '';
+          flipCard.style.transform = '';
+        }
         activePointerId = null;
         swiped = false;
-      });
+        hFlipping = false;
+      };
+      frontFace.addEventListener('pointercancel', cancelGesture);
+      frontFace.addEventListener('lostpointercapture', cancelGesture);
 
-      // Fullscreen tap zones: Left 25% = Track Back, Center 50% = Play/Pause, Right 25% = Track Next
+      // Mouse wheel over unflipped card: wheel up = shrink, wheel down = grow
+      let lastWheelAt = 0;
+      frontFace.addEventListener('wheel', (evt) => {
+        if (state.isCardFlipped || state.milkdropFocusMode === 'fullscreen') return;
+        if (Math.abs(evt.deltaY) <= Math.abs(evt.deltaX) || Math.abs(evt.deltaY) < 4) return;
+        evt.preventDefault();
+        const now = Date.now();
+        if (now - lastWheelAt < 260) return;
+        lastWheelAt = now;
+        const mode = state.milkdropFocusMode || 'normal';
+        if (evt.deltaY < 0) {
+          setMilkdropFocusMode(mode === 'mini' ? 'fullscreen' : 'mini');
+        } else if (mode === 'mini') {
+          setMilkdropFocusMode('normal');
+        }
+      }, { passive: false });
+
+      // Fullscreen tap zones & swipe down to grow one step to mini
       let fsTapId = null;
       let fsStartX = 0;
       let fsStartY = 0;
-      const widgetRoot = document.querySelector('.widget-root');
       if (widgetRoot) {
         widgetRoot.addEventListener('pointerdown', (evt) => {
           if (state.milkdropFocusMode !== 'fullscreen') return;
@@ -8408,7 +9454,13 @@
           if (Date.now() - milkdropFullscreenEnteredAt < 300) return;
           if (document.querySelector('.modal-backdrop.is-open')) return;
           if (evt.target && evt.target.closest('button, .track-quick-actions, .modal-backdrop, [data-seek-time]')) return;
-          if (Math.hypot(evt.clientX - fsStartX, evt.clientY - fsStartY) > 16) return;
+          const dx = evt.clientX - fsStartX;
+          const dy = evt.clientY - fsStartY;
+          if (dy >= 36 && Math.abs(dy) > Math.abs(dx)) {
+            setMilkdropFocusMode('mini');
+            return;
+          }
+          if (Math.hypot(dx, dy) > 16) return;
 
           const w = window.innerWidth || 1920;
           const ratio = evt.clientX / w;

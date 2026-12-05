@@ -1951,7 +1951,7 @@ BRIDGE_JS_TEMPLATE = r"""
 
     // Shared 3-tier Audio Feed (Sendspin + /milkdrop_visualizer WS Relay + Procedural Fallback)
     // with true 3-band IIR frequency separation (Bass <180Hz, Mid 180Hz-2.2kHz, Treble >2.2kHz) + 36-band Goertzel Spectrum
-    window.__maSharedAudioFeed = (function() {
+    if (!window.__maSharedAudioFeed) window.__maSharedAudioFeed = (function() {
       const N = 1024;
       const wM = new Uint8Array(N);
       const wL = new Uint8Array(N);
@@ -2158,6 +2158,7 @@ BRIDGE_JS_TEMPLATE = r"""
 
     // Lightweight Canvas 2D "Simple" Visualizer (Echo Show 5/8 & low-GPU friendly alternative to MilkDrop)
     (function setupSimpleVisualizer() {
+      if (document.getElementById('simple-viz-enabled-switch')) return;
       const modal = document.getElementById('milkdrop-modal');
       const mdSwitch = document.getElementById('milkdrop-enabled-switch');
       const mdRow = mdSwitch ? mdSwitch.closest('.milkdrop-menu-row') : null;
@@ -3110,6 +3111,7 @@ BRIDGE_JS_TEMPLATE = r"""
 
     // Lightweight WebGL1 "Kaleidosync" Visualizer (inspired by 5ht.space/sketches, Echo Show 5/8 friendly)
     (function setupKaleidoVisualizer() {
+      if (document.getElementById('kaleido-enabled-switch')) return;
       const modal = document.getElementById('milkdrop-modal');
       const mdSwitch = document.getElementById('milkdrop-enabled-switch');
       const mdRow = mdSwitch ? mdSwitch.closest('.milkdrop-menu-row') : null;
