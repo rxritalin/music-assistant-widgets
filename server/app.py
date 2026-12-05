@@ -1268,6 +1268,9 @@ BRIDGE_JS_TEMPLATE = r"""
       /* -------------------------------------------------------------------
          6. SIMPLE VISUALIZER UI & BACKGROUND ART OVERRIDE
          ------------------------------------------------------------------- */
+      .widget-root.milkdrop-focus-full.simple-viz-active .ambient-art-layer {
+        filter: blur(5px) saturate(1.2);
+      }
       .widget-root.simple-hide-bg-art .ambient-art-layer,
       .widget-root.simple-hide-bg-art .ambient-scrim,
       .widget-root.simple-hide-bg-art .milkdrop-tint {
@@ -2010,6 +2013,7 @@ BRIDGE_JS_TEMPLATE = r"""
         mode: 'fixed',
         effect: 'spectrum',
         expanded: true,
+        reactivity: '1',
         showBgArt: true,
         bgColor: '#0e0816',
         // Spectrum Bars options
@@ -2193,6 +2197,7 @@ BRIDGE_JS_TEMPLATE = r"""
         let bassAcc = 0, midAcc = 0, trebAcc = 0;
         const binCount = bars.length;
         const step = Math.floor(N_SAMPLES / binCount);
+        const reactMult = Math.max(1, parseFloat(simplePrefs.reactivity) || 1);
         for (let b = 0; b < binCount; b++) {
           let sum = 0;
           let maxDelta = 0;
@@ -2203,7 +2208,7 @@ BRIDGE_JS_TEMPLATE = r"""
             sum += v;
             if (d > maxDelta) maxDelta = d;
           }
-          const rawEnergy = Math.min(1, (sum / step) * 2.4 + maxDelta * 0.65);
+          const rawEnergy = Math.min(1, ((sum / step) * 2.4 + maxDelta * 0.65) * reactMult);
           bars[b] = bars[b] * 0.72 + rawEnergy * 0.28;
           if (bars[b] > peaks[b]) peaks[b] = bars[b];
           else peaks[b] = Math.max(0, peaks[b] - 0.012);
@@ -2533,7 +2538,16 @@ BRIDGE_JS_TEMPLATE = r"""
         if (!widgetRoot) return;
         const hideBg = Boolean(simplePrefs.enabled && !simplePrefs.showBgArt);
         widgetRoot.classList.toggle('simple-hide-bg-art', hideBg);
+        widgetRoot.classList.toggle('simple-viz-active', Boolean(simplePrefs.enabled));
         document.documentElement.style.setProperty('--simple-bg-color', simplePrefs.bgColor || '#0e0816');
+        const tintEl = document.getElementById('milkdrop-tint');
+        if (tintEl && simplePrefs.enabled) {
+          tintEl.style.backgroundColor = 'transparent';
+        }
+        if (simplePrefs.enabled) {
+          simpleCanvas.style.filter = mdCanvas.style.filter || '';
+          simpleCanvas.style.transform = mdCanvas.style.transform || '';
+        }
       }
 
       function renderSimpleFrame(now) {
@@ -2693,6 +2707,12 @@ BRIDGE_JS_TEMPLATE = r"""
           }
         }
 
+        html += buildPillsRow('Reactivity', 'reactivity', [
+          { val: '1', label: '1x' },
+          { val: '1.5', label: '1.5x' },
+          { val: '2', label: '2x' },
+          { val: '3', label: '3x' }
+        ]);
         html += '<div class="simple-opt-row">' +
           '<span class="simple-opt-label">Background Art</span>' +
           '<button type="button" class="milkdrop-switch' + (simplePrefs.showBgArt ? ' is-on' : '') + '" id="simple-bg-art-switch" role="switch" aria-checked="' + simplePrefs.showBgArt + '">' +
@@ -2729,7 +2749,7 @@ BRIDGE_JS_TEMPLATE = r"""
         }
       }
 
-      // Wrap milkdropController.sync and openModal so Simple stays synced on every state tick
+      // Wrap milkdropController.sync, openModal, and slider setters so Simple stays visible & synced
       if (typeof milkdropController !== 'undefined') {
         const origSync = milkdropController.sync;
         milkdropController.sync = function(snap) {
@@ -2748,6 +2768,18 @@ BRIDGE_JS_TEMPLATE = r"""
           origOpen();
           syncSimpleUI();
         };
+        ['setBlur', 'setOpacity', 'setBrightness'].forEach(function(fnName) {
+          if (typeof milkdropController[fnName] === 'function') {
+            const origFn = milkdropController[fnName];
+            milkdropController[fnName] = function(val, commit) {
+              origFn(val, commit);
+              if (simplePrefs.enabled) {
+                if (presetSection) presetSection.style.display = 'flex';
+                applySimpleBgArtVisibility();
+              }
+            };
+          }
+        });
       }
 
       // Mutual exclusion: Enable Milkdrop <-> Enable Simple
