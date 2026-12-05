@@ -1252,6 +1252,113 @@ BRIDGE_JS_TEMPLATE = r"""
         max-width: calc(var(--ma-canvas-w) * 0.88) !important;
       }
 
+      /* -------------------------------------------------------------------
+         6. SIMPLE VISUALIZER UI & BACKGROUND ART OVERRIDE
+         ------------------------------------------------------------------- */
+      .widget-root.simple-hide-bg-art .ambient-art-layer,
+      .widget-root.simple-hide-bg-art .ambient-scrim,
+      .widget-root.simple-hide-bg-art .milkdrop-tint {
+        opacity: 0 !important;
+      }
+      .widget-root.simple-hide-bg-art .main-glass {
+        background-color: var(--simple-bg-color, #0e0816) !important;
+      }
+      .simple-effect-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        width: 100%;
+      }
+      .simple-effect-btn {
+        padding: 7px 4px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        background: transparent;
+        color: var(--menu-text-color, #f8fafc);
+        font-size: max(11px, calc(var(--layout-unit) * 1.9));
+        font-weight: 600;
+        cursor: pointer;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+      }
+      .simple-effect-btn:hover {
+        background: rgba(255, 255, 255, 0.1);
+      }
+      .simple-effect-btn.is-selected {
+        background: var(--active-accent, #c084fc);
+        border-color: var(--active-accent, #c084fc);
+        color: #0e0816;
+        font-weight: 700;
+      }
+      .simple-random-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 2px 0;
+      }
+      .simple-random-label {
+        font-size: max(11px, calc(var(--layout-unit) * 1.9));
+        color: var(--menu-text-color, #f8fafc);
+        opacity: 0.86;
+        font-weight: 600;
+      }
+      .simple-opts-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      .simple-opt-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .simple-opt-label {
+        font-size: max(11px, calc(var(--layout-unit) * 1.85));
+        color: var(--menu-text-color, #f8fafc);
+        opacity: 0.85;
+        font-weight: 600;
+      }
+      .simple-opt-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        justify-content: flex-end;
+      }
+      .simple-opt-pill {
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: transparent;
+        color: var(--menu-text-color, #f8fafc);
+        font-size: max(10px, calc(var(--layout-unit) * 1.65));
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+      }
+      .simple-opt-pill.is-selected {
+        background: var(--active-accent, #c084fc);
+        border-color: var(--active-accent, #c084fc);
+        color: #0e0816;
+        font-weight: 700;
+      }
+      .simple-color-input {
+        width: 28px;
+        height: 24px;
+        padding: 0;
+        border: 1px solid rgba(255, 255, 255, 0.32);
+        border-radius: 6px;
+        background: transparent;
+        cursor: pointer;
+      }
+
       #ma-platform-root {
         position: fixed;
         z-index: 9000;
@@ -1869,12 +1976,11 @@ BRIDGE_JS_TEMPLATE = r"""
       mdStack.appendChild(simpleCanvas);
 
       const SIMPLE_STORAGE_KEY = 'ma_simple_viz_v1:' + widgetName + ':' + profileId;
-      const RANDOM_SIMPLE_VAL = '__random_simple__';
       const SIMPLE_EFFECTS = [
-        { id: 'aura', name: 'Ambient Aura' },
-        { id: 'spectrum', name: 'Spectrum Bars' },
-        { id: 'waveform', name: 'Stereo Waveform' },
-        { id: 'radial', name: 'Radial Pulse' }
+        { id: 'aura', shortName: 'Aura', name: 'Ambient Aura' },
+        { id: 'spectrum', shortName: 'Bars', name: 'Spectrum Bars' },
+        { id: 'waveform', shortName: 'Wave', name: 'Stereo Waveform' },
+        { id: 'radial', shortName: 'Pulse', name: 'Radial Pulse' }
       ];
 
       function supportsWebGL2() {
@@ -1888,9 +1994,31 @@ BRIDGE_JS_TEMPLATE = r"""
 
       let simplePrefs = {
         enabled: false,
-        mode: 'random',
-        effect: 'aura',
-        expanded: true
+        mode: 'fixed',
+        effect: 'spectrum',
+        expanded: true,
+        showBgArt: true,
+        bgColor: '#0e0816',
+        // Spectrum Bars options
+        spectrumLayout: 'bottom', // 'bottom' | 'mirrored'
+        spectrumStyle: 'pills',   // 'solid' | 'squares' | 'rectangles' | 'dots' | 'pills'
+        spectrumColor: 'reactive',// 'reactive' | 'custom' | 'rainbow' | 'neon'
+        spectrumCustomColor: '#c084fc',
+        // Ambient Aura options
+        auraStyle: 'blobs',       // 'blobs' | 'aurora'
+        auraSpeed: 'normal',      // 'slow' | 'normal' | 'fast'
+        auraColor: 'reactive',    // 'reactive' | 'custom' | 'rainbow'
+        auraCustomColor: '#c084fc',
+        // Stereo Waveform options
+        waveLayout: 'dual',       // 'dual' | 'overlay' | 'bottom'
+        waveStyle: 'line',        // 'line' | 'filled' | 'neon'
+        waveColor: 'reactive',    // 'reactive' | 'custom' | 'rainbow' | 'neon'
+        waveCustomColor: '#c084fc',
+        // Radial Pulse options
+        radialStyle: 'rays',      // 'rays' | 'rings' | 'dots'
+        radialDensity: 'med',     // 'low' | 'med' | 'high'
+        radialColor: 'reactive',  // 'reactive' | 'custom' | 'rainbow' | 'neon'
+        radialCustomColor: '#c084fc'
       };
 
       try {
@@ -1898,14 +2026,19 @@ BRIDGE_JS_TEMPLATE = r"""
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object') {
-            simplePrefs.enabled = Boolean(parsed.enabled);
-            if (parsed.mode === 'fixed' || parsed.mode === 'random') simplePrefs.mode = parsed.mode;
-            if (SIMPLE_EFFECTS.some(function(e) { return e.id === parsed.effect; })) simplePrefs.effect = parsed.effect;
-            if (typeof parsed.expanded === 'boolean') simplePrefs.expanded = parsed.expanded;
+            Object.keys(simplePrefs).forEach(function(k) {
+              if (k in parsed && typeof parsed[k] === typeof simplePrefs[k]) {
+                simplePrefs[k] = parsed[k];
+              }
+            });
+            if (!SIMPLE_EFFECTS.some(function(e) { return e.id === simplePrefs.effect; })) {
+              simplePrefs.effect = 'spectrum';
+            }
           }
         } else if (!supportsWebGL2()) {
           // Automatic low-GPU fallback for Echo Show / older WebViews without WebGL2
           simplePrefs.enabled = true;
+          simplePrefs.mode = 'random';
         }
       } catch (e) {}
 
@@ -1922,7 +2055,7 @@ BRIDGE_JS_TEMPLATE = r"""
         milkdropController.toggleEnabled();
       }
 
-      let activeEffectId = simplePrefs.effect || 'aura';
+      let activeEffectId = simplePrefs.effect || 'spectrum';
       let lastCycleAt = performance.now();
       let lastTrackKey = '';
       let rafId = null;
@@ -1940,35 +2073,91 @@ BRIDGE_JS_TEMPLATE = r"""
       let smoothTreb = 0;
       let simpleCtx = null;
 
-      function hexToRgbTuple(hex) {
-        const clean = String(hex || '').replace('#', '').trim();
-        if (clean.length === 3) {
-          return [
-            parseInt(clean[0] + clean[0], 16) || 192,
-            parseInt(clean[1] + clean[1], 16) || 132,
-            parseInt(clean[2] + clean[2], 16) || 252
-          ];
+      function parseCssColorToRgb(colorStr) {
+        const s = String(colorStr || '').trim();
+        if (!s) return null;
+        if (s[0] === '#') {
+          const clean = s.slice(1);
+          if (clean.length === 3) {
+            return [
+              parseInt(clean[0] + clean[0], 16) || 0,
+              parseInt(clean[1] + clean[1], 16) || 0,
+              parseInt(clean[2] + clean[2], 16) || 0
+            ];
+          }
+          if (clean.length >= 6) {
+            return [
+              parseInt(clean.slice(0, 2), 16) || 0,
+              parseInt(clean.slice(2, 4), 16) || 0,
+              parseInt(clean.slice(4, 6), 16) || 0
+            ];
+          }
         }
-        if (clean.length >= 6) {
-          return [
-            parseInt(clean.slice(0, 2), 16) || 192,
-            parseInt(clean.slice(2, 4), 16) || 132,
-            parseInt(clean.slice(4, 6), 16) || 252
-          ];
-        }
-        return [192, 132, 252];
+        const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (m) return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)];
+        return null;
       }
 
-      function getPalette() {
+      function rgbLuminance(rgb) {
+        return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+      }
+
+      function hslToRgb(h, s, l) {
+        const c = (1 - Math.abs(2 * l - 1)) * s;
+        const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+        const m = l - c * 0.5;
+        let r = 0, g = 0, b = 0;
+        if (h < 60) { r = c; g = x; }
+        else if (h < 120) { r = x; g = c; }
+        else if (h < 180) { g = c; b = x; }
+        else if (h < 240) { g = x; b = c; }
+        else if (h < 300) { r = x; b = c; }
+        else { r = c; b = x; }
+        return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+      }
+
+      function getReactivePalette() {
         const rootStyle = document.documentElement.style;
-        const accentHex = rootStyle.getPropertyValue('--active-accent').trim() || '#c084fc';
-        const rgb = hexToRgbTuple(accentHex);
-        const comp = [
-          Math.min(255, Math.round(rgb[2] * 0.85 + 35)),
-          Math.min(255, Math.round(rgb[0] * 0.72 + 45)),
-          Math.min(255, Math.round(rgb[1] * 0.9 + 55))
+        const accentRgb = parseCssColorToRgb(rootStyle.getPropertyValue('--active-accent')) || [192, 132, 252];
+        const bgRgb = simplePrefs.showBgArt
+          ? (parseCssColorToRgb(rootStyle.getPropertyValue('--bg-color')) || [18, 9, 28])
+          : (parseCssColorToRgb(simplePrefs.bgColor) || [14, 8, 22]);
+        const bgLum = rgbLuminance(bgRgb);
+
+        // Dark on light/white background; bright/white-shifted on dark/black background
+        let primary;
+        if (bgLum > 0.58) {
+          primary = [
+            Math.max(12, Math.round(accentRgb[0] * 0.35)),
+            Math.max(10, Math.round(accentRgb[1] * 0.35)),
+            Math.max(18, Math.round(accentRgb[2] * 0.35))
+          ];
+        } else if (bgLum < 0.12) {
+          primary = [
+            Math.min(255, Math.round(accentRgb[0] * 0.55 + 255 * 0.45)),
+            Math.min(255, Math.round(accentRgb[1] * 0.55 + 255 * 0.45)),
+            Math.min(255, Math.round(accentRgb[2] * 0.55 + 255 * 0.45))
+          ];
+        } else {
+          primary = accentRgb;
+        }
+        const secondary = [
+          Math.min(255, Math.round(primary[2] * 0.85 + 25)),
+          Math.min(255, Math.round(primary[0] * 0.72 + 35)),
+          Math.min(255, Math.round(primary[1] * 0.90 + 45))
         ];
-        return { primary: rgb, secondary: comp };
+        return { primary: primary, secondary: secondary };
+      }
+
+      function getColorForBar(colorMode, customHex, idx, total, t, reactivePal) {
+        if (colorMode === 'rainbow' || colorMode === 'neon') {
+          const hue = ((idx / Math.max(1, total)) * 320 + t * 55) % 360;
+          return hslToRgb(hue, 0.92, colorMode === 'neon' ? 0.62 : 0.56);
+        }
+        if (colorMode === 'custom') {
+          return parseCssColorToRgb(customHex) || [192, 132, 252];
+        }
+        return idx % 2 === 0 ? reactivePal.primary : reactivePal.secondary;
       }
 
       function fillProceduralWave(nowMs) {
@@ -2015,9 +2204,26 @@ BRIDGE_JS_TEMPLATE = r"""
         smoothTreb = smoothTreb * 0.75 + (trebAcc / (binCount - 22)) * 0.25;
       }
 
+      function getProgressBaselineMetrics(w, h) {
+        const rail = document.querySelector('#progress-hitbox .progress-rail');
+        const widgetRoot = document.querySelector('.widget-root');
+        const isFullscreenFocus = widgetRoot && widgetRoot.classList.contains('milkdrop-focus-full');
+        if (rail && !isFullscreenFocus) {
+          const cRect = simpleCanvas.getBoundingClientRect();
+          const rRect = rail.getBoundingClientRect();
+          if (cRect.width > 10 && cRect.height > 10 && rRect.width > 20) {
+            const startX = ((rRect.left - cRect.left) / cRect.width) * w;
+            const width = (rRect.width / cRect.width) * w;
+            const baseY = ((rRect.top - cRect.top) / cRect.height) * h;
+            return { startX: startX, width: width, baseY: baseY };
+          }
+        }
+        return { startX: w * 0.06, width: w * 0.88, baseY: h * 0.90 };
+      }
+
       function pickNextSimpleEffect(forceDifferent) {
         if (simplePrefs.mode === 'fixed') {
-          activeEffectId = simplePrefs.effect || 'aura';
+          activeEffectId = simplePrefs.effect || 'spectrum';
           return;
         }
         const pool = SIMPLE_EFFECTS.map(function(e) { return e.id; });
@@ -2031,12 +2237,38 @@ BRIDGE_JS_TEMPLATE = r"""
       }
 
       function drawAura(ctx, w, h, t, pal) {
-        const p = pal.primary;
-        const s = pal.secondary;
+        const speedMult = simplePrefs.auraSpeed === 'slow' ? 0.5 : (simplePrefs.auraSpeed === 'fast' ? 1.75 : 1.0);
+        const st = t * speedMult;
+        const cMode = simplePrefs.auraColor;
+        const c1 = cMode === 'rainbow' ? hslToRgb((st * 32) % 360, 0.85, 0.56) : (cMode === 'custom' ? (parseCssColorToRgb(simplePrefs.auraCustomColor) || pal.primary) : pal.primary);
+        const c2 = cMode === 'rainbow' ? hslToRgb((st * 32 + 120) % 360, 0.85, 0.56) : (cMode === 'custom' ? c1 : pal.secondary);
+        const c3 = cMode === 'rainbow' ? hslToRgb((st * 32 + 240) % 360, 0.85, 0.56) : c1;
+
+        if (simplePrefs.auraStyle === 'aurora') {
+          const bands = [
+            { y: 0.35 + Math.sin(st * 0.4) * 0.12, hFrac: 0.34 + smoothBass * 0.18, col: c1 },
+            { y: 0.55 + Math.cos(st * 0.35) * 0.12, hFrac: 0.30 + smoothMid * 0.16, col: c2 }
+          ];
+          ctx.globalCompositeOperation = 'lighter';
+          for (let i = 0; i < bands.length; i++) {
+            const b = bands[i];
+            const cy = b.y * h;
+            const bandH = h * b.hFrac;
+            const g = ctx.createLinearGradient(0, cy - bandH, 0, cy + bandH);
+            g.addColorStop(0, 'rgba(' + b.col[0] + ',' + b.col[1] + ',' + b.col[2] + ',0)');
+            g.addColorStop(0.5, 'rgba(' + b.col[0] + ',' + b.col[1] + ',' + b.col[2] + ',0.44)');
+            g.addColorStop(1, 'rgba(' + b.col[0] + ',' + b.col[1] + ',' + b.col[2] + ',0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, cy - bandH, w, bandH * 2);
+          }
+          ctx.globalCompositeOperation = 'source-over';
+          return;
+        }
+
         const blobs = [
-          { x: 0.28 + Math.sin(t * 0.41) * 0.16, y: 0.38 + Math.cos(t * 0.33) * 0.16, r: 0.42 + smoothBass * 0.22, c: p, a: 0.46 + smoothBass * 0.26 },
-          { x: 0.72 + Math.cos(t * 0.37) * 0.15, y: 0.58 + Math.sin(t * 0.45) * 0.16, r: 0.40 + smoothMid * 0.20, c: s, a: 0.42 + smoothMid * 0.24 },
-          { x: 0.50 + Math.sin(t * 0.52 + 1.5) * 0.20, y: 0.48 + Math.cos(t * 0.29) * 0.18, r: 0.34 + smoothTreb * 0.18, c: p, a: 0.30 + smoothTreb * 0.22 }
+          { x: 0.28 + Math.sin(st * 0.41) * 0.16, y: 0.38 + Math.cos(st * 0.33) * 0.16, r: 0.42 + smoothBass * 0.22, c: c1, a: 0.46 + smoothBass * 0.26 },
+          { x: 0.72 + Math.cos(st * 0.37) * 0.15, y: 0.58 + Math.sin(st * 0.45) * 0.16, r: 0.40 + smoothMid * 0.20, c: c2, a: 0.42 + smoothMid * 0.24 },
+          { x: 0.50 + Math.sin(st * 0.52 + 1.5) * 0.20, y: 0.48 + Math.cos(st * 0.29) * 0.18, r: 0.34 + smoothTreb * 0.18, c: c3, a: 0.30 + smoothTreb * 0.22 }
         ];
         ctx.globalCompositeOperation = 'lighter';
         for (let i = 0; i < blobs.length; i++) {
@@ -2055,109 +2287,240 @@ BRIDGE_JS_TEMPLATE = r"""
         ctx.globalCompositeOperation = 'source-over';
       }
 
-      function drawSpectrum(ctx, w, h, pal) {
-        const p = pal.primary;
-        const s = pal.secondary;
+      function drawSpectrum(ctx, w, h, t, pal) {
         const count = bars.length;
-        const totalW = w * 0.88;
-        const startX = (w - totalW) * 0.5;
-        const slotW = totalW / count;
-        const barW = Math.max(3, slotW * 0.62);
-        const cy = h * 0.52;
-        const maxHalfH = h * 0.36;
+        const isBottom = simplePrefs.spectrumLayout === 'bottom';
+        const style = simplePrefs.spectrumStyle || 'pills';
+        const cMode = simplePrefs.spectrumColor || 'reactive';
+        const isNeon = cMode === 'neon';
 
-        const grad = ctx.createLinearGradient(0, cy - maxHalfH, 0, cy + maxHalfH);
-        grad.addColorStop(0, 'rgba(' + s[0] + ',' + s[1] + ',' + s[2] + ',0.92)');
-        grad.addColorStop(0.5, 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',0.95)');
-        grad.addColorStop(1, 'rgba(' + s[0] + ',' + s[1] + ',' + s[2] + ',0.75)');
-        ctx.fillStyle = grad;
+        const metrics = isBottom ? getProgressBaselineMetrics(w, h) : { startX: w * 0.06, width: w * 0.88, baseY: h * 0.50 };
+        const startX = metrics.startX;
+        const slotW = metrics.width / count;
+        const barW = Math.max(3, slotW * 0.62);
+        const maxBarH = isBottom ? Math.max(40, metrics.baseY * 0.42) : h * 0.36;
+        const cy = metrics.baseY;
 
         for (let i = 0; i < count; i++) {
-          const val = Math.max(0.03, bars[i]);
-          const bh = val * maxHalfH;
+          const val = Math.max(0.04, bars[i]);
+          const bh = val * maxBarH;
           const x = startX + i * slotW + (slotW - barW) * 0.5;
-          const r = Math.min(barW * 0.5, bh);
-          ctx.beginPath();
-          ctx.roundRect(x, cy - bh, barW, bh * 2, r);
-          ctx.fill();
+          const col = getColorForBar(cMode, simplePrefs.spectrumCustomColor, i, count, t, pal);
+          const colStr = 'rgb(' + col[0] + ',' + col[1] + ',' + col[2] + ')';
+          const glowStr = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0.28)';
 
-          const py = cy - peaks[i] * maxHalfH - 3;
-          ctx.fillStyle = 'rgba(255,255,255,0.65)';
-          ctx.fillRect(x, py, barW, 2);
-          ctx.fillStyle = grad;
+          const yTop = isBottom ? (cy - bh) : (cy - bh);
+          const totalH = isBottom ? bh : (bh * 2);
+
+          if (style === 'solid' || style === 'pills') {
+            const rad = style === 'pills' ? Math.min(barW * 0.5, totalH * 0.5) : 0;
+            if (isNeon) {
+              // Fast 2-pass neon halo (zero shadowBlur for Echo Show GPU speed)
+              ctx.fillStyle = glowStr;
+              ctx.beginPath();
+              ctx.roundRect(x - 2, yTop - 2, barW + 4, totalH + 4, rad + 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = colStr;
+            ctx.beginPath();
+            ctx.roundRect(x, yTop, barW, totalH, rad);
+            ctx.fill();
+            if (isNeon) {
+              ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+              ctx.lineWidth = 1.2;
+              ctx.stroke();
+            }
+          } else if (style === 'dots') {
+            const r = Math.max(1.8, barW * 0.42);
+            const stepY = r * 2.6;
+            const steps = Math.max(1, Math.floor(bh / stepY));
+            for (let s = 0; s < steps; s++) {
+              const dotYUp = cy - s * stepY - r;
+              if (isNeon) {
+                ctx.fillStyle = glowStr;
+                ctx.beginPath();
+                ctx.arc(x + barW * 0.5, dotYUp, r + 2, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.fillStyle = colStr;
+              ctx.beginPath();
+              ctx.arc(x + barW * 0.5, dotYUp, r, 0, Math.PI * 2);
+              ctx.fill();
+              if (!isBottom && s > 0) {
+                const dotYDn = cy + s * stepY + r;
+                ctx.beginPath();
+                ctx.arc(x + barW * 0.5, dotYDn, r, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          } else {
+            // squares or rectangles
+            const segH = style === 'squares' ? barW : Math.max(3, barW * 0.45);
+            const gapY = Math.max(2, segH * 0.35);
+            const stepY = segH + gapY;
+            const steps = Math.max(1, Math.floor(bh / stepY));
+            for (let s = 0; s < steps; s++) {
+              const segYUp = cy - (s + 1) * stepY + gapY;
+              if (isNeon) {
+                ctx.fillStyle = glowStr;
+                ctx.fillRect(x - 1.5, segYUp - 1.5, barW + 3, segH + 3);
+              }
+              ctx.fillStyle = colStr;
+              ctx.fillRect(x, segYUp, barW, segH);
+              if (!isBottom) {
+                const segYDn = cy + s * stepY;
+                ctx.fillRect(x, segYDn, barW, segH);
+              }
+            }
+          }
         }
       }
 
-      function drawWaveform(ctx, w, h, pal) {
-        const p = pal.primary;
-        const s = pal.secondary;
-        const channels = [
-          { data: waveL, yOff: h * 0.44, amp: h * 0.24, col: p, lw: 3.0 },
-          { data: waveR, yOff: h * 0.56, amp: h * 0.24, col: s, lw: 2.6 }
-        ];
+      function drawWaveform(ctx, w, h, t, pal) {
+        const layout = simplePrefs.waveLayout || 'dual';
+        const style = simplePrefs.waveStyle || 'line';
+        const cMode = simplePrefs.waveColor || 'reactive';
+        const isNeon = style === 'neon' || cMode === 'neon';
+        const customRgb = parseCssColorToRgb(simplePrefs.waveCustomColor) || pal.primary;
+        const c1 = cMode === 'rainbow' || cMode === 'neon' ? hslToRgb((t * 48) % 360, 0.9, 0.6) : (cMode === 'custom' ? customRgb : pal.primary);
+        const c2 = cMode === 'rainbow' || cMode === 'neon' ? hslToRgb((t * 48 + 160) % 360, 0.9, 0.6) : (cMode === 'custom' ? customRgb : pal.secondary);
+
+        let baseM = null;
+        if (layout === 'bottom') baseM = getProgressBaselineMetrics(w, h);
+
+        const channels = layout === 'dual'
+          ? [{ data: waveL, yOff: h * 0.44, amp: h * 0.24, col: c1, lw: 3.0 }, { data: waveR, yOff: h * 0.56, amp: h * 0.24, col: c2, lw: 2.6 }]
+          : (layout === 'bottom'
+            ? [{ data: waveM, yOff: baseM.baseY, amp: Math.max(36, baseM.baseY * 0.28), col: c1, lw: 2.8, startX: baseM.startX, width: baseM.width, clampUp: true }]
+            : [{ data: waveL, yOff: h * 0.50, amp: h * 0.26, col: c1, lw: 3.0 }, { data: waveR, yOff: h * 0.50, amp: h * 0.26, col: c2, lw: 2.4 }]);
+
         const pts = 72;
         const step = Math.floor(N_SAMPLES / pts);
 
         for (let c = 0; c < channels.length; c++) {
           const ch = channels[c];
+          const sx = ch.startX !== undefined ? ch.startX : 0;
+          const sw = ch.width !== undefined ? ch.width : w;
           ctx.beginPath();
           for (let i = 0; i <= pts; i++) {
             const idx = Math.min(N_SAMPLES - 1, i * step);
-            const v = (ch.data[idx] - 128) / 128;
-            const x = (i / pts) * w;
+            let v = (ch.data[idx] - 128) / 128;
+            if (ch.clampUp) v = -Math.abs(v);
+            const x = sx + (i / pts) * sw;
             const y = ch.yOff + v * ch.amp;
             if (i === 0) ctx.moveTo(x, y);
             else {
               const prevIdx = Math.min(N_SAMPLES - 1, (i - 1) * step);
-              const px = ((i - 1) / pts) * w;
-              const py = ch.yOff + ((ch.data[prevIdx] - 128) / 128) * ch.amp;
+              let pv = (ch.data[prevIdx] - 128) / 128;
+              if (ch.clampUp) pv = -Math.abs(pv);
+              const px = sx + ((i - 1) / pts) * sw;
+              const py = ch.yOff + pv * ch.amp;
               ctx.quadraticCurveTo(px, py, (px + x) * 0.5, (py + y) * 0.5);
             }
           }
-          ctx.strokeStyle = 'rgba(' + ch.col[0] + ',' + ch.col[1] + ',' + ch.col[2] + ',0.32)';
-          ctx.lineWidth = ch.lw * 3.2;
-          ctx.stroke();
-
-          ctx.strokeStyle = 'rgba(' + ch.col[0] + ',' + ch.col[1] + ',' + ch.col[2] + ',0.92)';
+          if (style === 'filled') {
+            ctx.lineTo(sx + sw, ch.yOff);
+            ctx.lineTo(sx, ch.yOff);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(' + ch.col[0] + ',' + ch.col[1] + ',' + ch.col[2] + ',0.32)';
+            ctx.fill();
+          }
+          if (isNeon) {
+            ctx.strokeStyle = 'rgba(' + ch.col[0] + ',' + ch.col[1] + ',' + ch.col[2] + ',0.30)';
+            ctx.lineWidth = ch.lw * 3.4;
+            ctx.stroke();
+          }
+          ctx.strokeStyle = 'rgba(' + ch.col[0] + ',' + ch.col[1] + ',' + ch.col[2] + ',0.94)';
           ctx.lineWidth = ch.lw;
           ctx.stroke();
         }
       }
 
       function drawRadial(ctx, w, h, t, pal) {
-        const p = pal.primary;
-        const s = pal.secondary;
         const cx = w * 0.5;
         const cy = h * 0.5;
         const baseR = Math.min(w, h) * (0.19 + smoothBass * 0.07);
-        const count = 48;
+        const count = simplePrefs.radialDensity === 'low' ? 24 : (simplePrefs.radialDensity === 'high' ? 72 : 48);
+        const style = simplePrefs.radialStyle || 'rays';
+        const cMode = simplePrefs.radialColor || 'reactive';
+        const isNeon = cMode === 'neon';
 
-        const glow = ctx.createRadialGradient(cx, cy, baseR * 0.2, cx, cy, baseR * 2.1);
-        glow.addColorStop(0, 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',' + (0.28 + smoothBass * 0.30).toFixed(3) + ')');
-        glow.addColorStop(1, 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',0)');
+        const pCol = getColorForBar(cMode, simplePrefs.radialCustomColor, 0, count, t, pal);
+        const glow = ctx.createRadialGradient(cx, cy, baseR * 0.2, cx, cy, baseR * 2.0);
+        glow.addColorStop(0, 'rgba(' + pCol[0] + ',' + pCol[1] + ',' + pCol[2] + ',' + (0.24 + smoothBass * 0.28).toFixed(3) + ')');
+        glow.addColorStop(1, 'rgba(' + pCol[0] + ',' + pCol[1] + ',' + pCol[2] + ',0)');
         ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(cx, cy, baseR * 2.1, 0, Math.PI * 2);
+        ctx.arc(cx, cy, baseR * 2.0, 0, Math.PI * 2);
         ctx.fill();
 
+        if (style === 'rings') {
+          for (let r = 0; r < 4; r++) {
+            const rad = baseR * (0.55 + r * 0.42 + (r === 0 ? smoothBass : (r === 1 ? smoothMid : smoothTreb)) * 0.35);
+            const col = getColorForBar(cMode, simplePrefs.radialCustomColor, r * 8, 32, t, pal);
+            if (isNeon) {
+              ctx.strokeStyle = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0.28)';
+              ctx.lineWidth = 7;
+              ctx.beginPath();
+              ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+            ctx.strokeStyle = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0.9)';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          return;
+        }
+
         ctx.lineCap = 'round';
+        const lw = Math.max(2, Math.min(w, h) * 0.008);
         for (let i = 0; i < count; i++) {
           const ang = (i / count) * Math.PI * 2 + t * 0.25;
           const bIdx = Math.floor((i / count) * bars.length);
           const len = baseR * (0.14 + bars[bIdx] * 0.92);
+          const col = getColorForBar(cMode, simplePrefs.radialCustomColor, i, count, t, pal);
           const x1 = cx + Math.cos(ang) * baseR;
           const y1 = cy + Math.sin(ang) * baseR;
           const x2 = cx + Math.cos(ang) * (baseR + len);
           const y2 = cy + Math.sin(ang) * (baseR + len);
-          ctx.strokeStyle = i % 2 === 0
-            ? 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',0.88)'
-            : 'rgba(' + s[0] + ',' + s[1] + ',' + s[2] + ',0.84)';
-          ctx.lineWidth = Math.max(2, Math.min(w, h) * 0.008);
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.stroke();
+          if (style === 'dots') {
+            if (isNeon) {
+              ctx.fillStyle = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0.30)';
+              ctx.beginPath();
+              ctx.arc(x2, y2, lw * 1.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0.92)';
+            ctx.beginPath();
+            ctx.arc(x2, y2, lw * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            if (isNeon) {
+              ctx.strokeStyle = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0.28)';
+              ctx.lineWidth = lw * 2.4;
+              ctx.beginPath();
+              ctx.moveTo(x1, y1);
+              ctx.lineTo(x2, y2);
+              ctx.stroke();
+            }
+            ctx.strokeStyle = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0.90)';
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+          }
         }
+      }
+
+      function applySimpleBgArtVisibility() {
+        const widgetRoot = document.querySelector('.widget-root');
+        if (!widgetRoot) return;
+        const hideBg = Boolean(simplePrefs.enabled && !simplePrefs.showBgArt);
+        widgetRoot.classList.toggle('simple-hide-bg-art', hideBg);
+        document.documentElement.style.setProperty('--simple-bg-color', simplePrefs.bgColor || '#0e0816');
       }
 
       function renderSimpleFrame(now) {
@@ -2198,11 +2561,11 @@ BRIDGE_JS_TEMPLATE = r"""
         analyzeWaveform();
 
         simpleCtx.clearRect(0, 0, targetW, targetH);
-        const pal = getPalette();
+        const pal = getReactivePalette();
         const t = now * 0.001;
 
-        if (activeEffectId === 'spectrum') drawSpectrum(simpleCtx, targetW, targetH, pal);
-        else if (activeEffectId === 'waveform') drawWaveform(simpleCtx, targetW, targetH, pal);
+        if (activeEffectId === 'spectrum') drawSpectrum(simpleCtx, targetW, targetH, t, pal);
+        else if (activeEffectId === 'waveform') drawWaveform(simpleCtx, targetW, targetH, t, pal);
         else if (activeEffectId === 'radial') drawRadial(simpleCtx, targetW, targetH, t, pal);
         else drawAura(simpleCtx, targetW, targetH, t, pal);
 
@@ -2224,7 +2587,7 @@ BRIDGE_JS_TEMPLATE = r"""
 
       function getEffectDisplayName(id) {
         const found = SIMPLE_EFFECTS.find(function(e) { return e.id === id; });
-        return found ? found.name : 'Ambient Aura';
+        return found ? found.name : 'Spectrum Bars';
       }
 
       function renderSimpleHeaderOnly() {
@@ -2233,11 +2596,22 @@ BRIDGE_JS_TEMPLATE = r"""
         showingLabel.textContent = simplePrefs.mode === 'random' ? ('\u27f3 ' + name) : name;
       }
 
+      function buildPillsRow(label, prefKey, options) {
+        const cur = simplePrefs[prefKey];
+        let html = '<div class="simple-opt-row"><span class="simple-opt-label">' + label + '</span><div class="simple-opt-pills">';
+        options.forEach(function(opt) {
+          html += '<button type="button" class="simple-opt-pill' + (cur === opt.val ? ' is-selected' : '') + '" data-opt-key="' + prefKey + '" data-opt-val="' + opt.val + '">' + opt.label + '</button>';
+        });
+        html += '</div></div>';
+        return html;
+      }
+
       function syncSimpleUI() {
         simpleSwitch.classList.toggle('is-on', simplePrefs.enabled);
         simpleSwitch.setAttribute('aria-checked', String(simplePrefs.enabled));
         mdCanvas.style.display = simplePrefs.enabled ? 'none' : '';
         simpleCanvas.style.display = simplePrefs.enabled ? 'block' : 'none';
+        applySimpleBgArtVisibility();
 
         if (!simplePrefs.enabled) {
           if (starBtn) starBtn.style.display = '';
@@ -2251,16 +2625,70 @@ BRIDGE_JS_TEMPLATE = r"""
         renderSimpleHeaderOnly();
 
         if (!presetList) return;
-        const checkSvg = '<svg class="milkdrop-preset-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
-        const isRand = simplePrefs.mode === 'random';
-        let html = '<button type="button" class="milkdrop-preset-item' + (isRand ? ' is-selected' : '') + '" data-simple-val="' + RANDOM_SIMPLE_VAL + '">' +
-          '<span class="milkdrop-preset-item-name">Random simple</span>' + (isRand ? checkSvg : '') + '</button>';
-        html += '<div class="milkdrop-menu-sep"></div>';
+        const selectedCardId = simplePrefs.mode === 'random' ? activeEffectId : simplePrefs.effect;
+        let html = '<div class="simple-random-row">' +
+          '<span class="simple-random-label">Random Cycle</span>' +
+          '<button type="button" class="milkdrop-switch' + (simplePrefs.mode === 'random' ? ' is-on' : '') + '" id="simple-random-switch" role="switch" aria-checked="' + (simplePrefs.mode === 'random') + '">' +
+          '<span class="milkdrop-switch-thumb"></span></button></div>';
+
+        html += '<div class="simple-effect-grid">';
         SIMPLE_EFFECTS.forEach(function(eff) {
-          const isSel = simplePrefs.mode === 'fixed' && simplePrefs.effect === eff.id;
-          html += '<button type="button" class="milkdrop-preset-item' + (isSel ? ' is-selected' : '') + '" data-simple-val="' + eff.id + '">' +
-            '<span class="milkdrop-preset-item-name">' + eff.name + '</span>' + (isSel ? checkSvg : '') + '</button>';
+          const isSel = selectedCardId === eff.id;
+          html += '<button type="button" class="simple-effect-btn' + (isSel ? ' is-selected' : '') + '" data-simple-val="' + eff.id + '" title="' + eff.name + '">' + eff.shortName + '</button>';
         });
+        html += '</div>';
+
+        html += '<div class="simple-opts-panel">';
+        if (selectedCardId === 'spectrum') {
+          html += buildPillsRow('Layout', 'spectrumLayout', [{ val: 'bottom', label: 'Bottom' }, { val: 'mirrored', label: 'Mirrored' }]);
+          html += buildPillsRow('Style', 'spectrumStyle', [
+            { val: 'solid', label: 'Solid' },
+            { val: 'squares', label: 'Squares' },
+            { val: 'rectangles', label: 'Rects' },
+            { val: 'dots', label: 'Dots' },
+            { val: 'pills', label: 'Pills' }
+          ]);
+          html += buildPillsRow('Color', 'spectrumColor', [
+            { val: 'reactive', label: 'Reactive' },
+            { val: 'rainbow', label: 'Rainbow' },
+            { val: 'neon', label: 'Neon' },
+            { val: 'custom', label: 'Custom' }
+          ]);
+          if (simplePrefs.spectrumColor === 'custom') {
+            html += '<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="spectrumCustomColor" value="' + simplePrefs.spectrumCustomColor + '" /></div>';
+          }
+        } else if (selectedCardId === 'aura') {
+          html += buildPillsRow('Style', 'auraStyle', [{ val: 'blobs', label: 'Soft Blobs' }, { val: 'aurora', label: 'Aurora' }]);
+          html += buildPillsRow('Speed', 'auraSpeed', [{ val: 'slow', label: 'Slow' }, { val: 'normal', label: 'Normal' }, { val: 'fast', label: 'Fast' }]);
+          html += buildPillsRow('Color', 'auraColor', [{ val: 'reactive', label: 'Reactive' }, { val: 'rainbow', label: 'Rainbow' }, { val: 'custom', label: 'Custom' }]);
+          if (simplePrefs.auraColor === 'custom') {
+            html += '<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="auraCustomColor" value="' + simplePrefs.auraCustomColor + '" /></div>';
+          }
+        } else if (selectedCardId === 'waveform') {
+          html += buildPillsRow('Layout', 'waveLayout', [{ val: 'dual', label: 'Dual L/R' }, { val: 'overlay', label: 'Overlay' }, { val: 'bottom', label: 'Bottom' }]);
+          html += buildPillsRow('Style', 'waveStyle', [{ val: 'line', label: 'Line' }, { val: 'filled', label: 'Filled' }, { val: 'neon', label: 'Neon' }]);
+          html += buildPillsRow('Color', 'waveColor', [{ val: 'reactive', label: 'Reactive' }, { val: 'rainbow', label: 'Rainbow' }, { val: 'neon', label: 'Neon' }, { val: 'custom', label: 'Custom' }]);
+          if (simplePrefs.waveColor === 'custom') {
+            html += '<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="waveCustomColor" value="' + simplePrefs.waveCustomColor + '" /></div>';
+          }
+        } else if (selectedCardId === 'radial') {
+          html += buildPillsRow('Style', 'radialStyle', [{ val: 'rays', label: 'Rays' }, { val: 'rings', label: 'Rings' }, { val: 'dots', label: 'Dots' }]);
+          html += buildPillsRow('Density', 'radialDensity', [{ val: 'low', label: 'Low' }, { val: 'med', label: 'Med' }, { val: 'high', label: 'High' }]);
+          html += buildPillsRow('Color', 'radialColor', [{ val: 'reactive', label: 'Reactive' }, { val: 'rainbow', label: 'Rainbow' }, { val: 'neon', label: 'Neon' }, { val: 'custom', label: 'Custom' }]);
+          if (simplePrefs.radialColor === 'custom') {
+            html += '<div class="simple-opt-row"><span class="simple-opt-label">Custom Color</span><input type="color" class="simple-color-input" data-color-key="radialCustomColor" value="' + simplePrefs.radialCustomColor + '" /></div>';
+          }
+        }
+
+        html += '<div class="simple-opt-row">' +
+          '<span class="simple-opt-label">Background Art</span>' +
+          '<button type="button" class="milkdrop-switch' + (simplePrefs.showBgArt ? ' is-on' : '') + '" id="simple-bg-art-switch" role="switch" aria-checked="' + simplePrefs.showBgArt + '">' +
+          '<span class="milkdrop-switch-thumb"></span></button></div>';
+        if (!simplePrefs.showBgArt) {
+          html += '<div class="simple-opt-row"><span class="simple-opt-label">Background Color</span><input type="color" class="simple-color-input" data-color-key="bgColor" value="' + simplePrefs.bgColor + '" /></div>';
+        }
+        html += '</div>';
+
         presetList.innerHTML = html;
       }
 
@@ -2299,6 +2727,7 @@ BRIDGE_JS_TEMPLATE = r"""
             simpleCanvas.style.display = 'none';
             mdCanvas.style.display = '';
             if (starBtn) starBtn.style.display = '';
+            applySimpleBgArtVisibility();
           }
         };
         const origOpen = milkdropController.openModal;
@@ -2348,21 +2777,59 @@ BRIDGE_JS_TEMPLATE = r"""
       if (presetList) {
         presetList.addEventListener('click', function(evt) {
           if (!simplePrefs.enabled) return;
-          const itemEl = evt.target && evt.target.closest ? evt.target.closest('.milkdrop-preset-item[data-simple-val]') : null;
-          if (!itemEl) return;
-          evt.stopImmediatePropagation();
-          const val = itemEl.getAttribute('data-simple-val');
-          if (val === RANDOM_SIMPLE_VAL) {
-            simplePrefs.mode = 'random';
-            pickNextSimpleEffect(true);
-          } else {
+          const randBtn = evt.target && evt.target.closest ? evt.target.closest('#simple-random-switch') : null;
+          if (randBtn) {
+            evt.stopImmediatePropagation();
+            simplePrefs.mode = simplePrefs.mode === 'random' ? 'fixed' : 'random';
+            if (simplePrefs.mode === 'random') pickNextSimpleEffect(true);
+            else activeEffectId = simplePrefs.effect;
+            saveSimplePrefs();
+            syncSimpleUI();
+            return;
+          }
+          const bgArtBtn = evt.target && evt.target.closest ? evt.target.closest('#simple-bg-art-switch') : null;
+          if (bgArtBtn) {
+            evt.stopImmediatePropagation();
+            simplePrefs.showBgArt = !simplePrefs.showBgArt;
+            saveSimplePrefs();
+            syncSimpleUI();
+            return;
+          }
+          const effBtn = evt.target && evt.target.closest ? evt.target.closest('.simple-effect-btn[data-simple-val]') : null;
+          if (effBtn) {
+            evt.stopImmediatePropagation();
+            const val = effBtn.getAttribute('data-simple-val');
             simplePrefs.mode = 'fixed';
             simplePrefs.effect = val;
             activeEffectId = val;
+            saveSimplePrefs();
+            syncSimpleUI();
+            return;
           }
-          saveSimplePrefs();
-          syncSimpleUI();
+          const pillBtn = evt.target && evt.target.closest ? evt.target.closest('.simple-opt-pill[data-opt-key]') : null;
+          if (pillBtn) {
+            evt.stopImmediatePropagation();
+            const k = pillBtn.getAttribute('data-opt-key');
+            const v = pillBtn.getAttribute('data-opt-val');
+            if (k && v) {
+              simplePrefs[k] = v;
+              saveSimplePrefs();
+              syncSimpleUI();
+            }
+          }
         }, { capture: true });
+
+        presetList.addEventListener('input', function(evt) {
+          if (!simplePrefs.enabled) return;
+          const cIn = evt.target && evt.target.closest ? evt.target.closest('.simple-color-input[data-color-key]') : null;
+          if (!cIn) return;
+          const k = cIn.getAttribute('data-color-key');
+          if (k) {
+            simplePrefs[k] = cIn.value;
+            saveSimplePrefs();
+            applySimpleBgArtVisibility();
+          }
+        });
       }
 
       document.addEventListener('visibilitychange', function() {
